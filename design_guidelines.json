@@ -1,0 +1,167 @@
+{
+  "project_name": "Parque Aquático Ribeiro dos Oliveiras",
+  "app_type": "hybrid_fullstack",
+  "language": "pt-BR",
+  "archetype": "Tropical Ocean & Sun Solarium (Swiss Precision + Vibrant Brazilian Waters)",
+  "brand_identity": {
+    "name": "Parque Aquático Ribeiro dos Oliveiras",
+    "tagline": "O Paraíso Tropical da Sua Família em Um Só Lugar",
+    "logo_spec": {
+      "elements": "Vibrant radiant sun with red-orange gradient rays, azure ocean wave curve, palm tree silhouette accents, deep blue bold serif/display wordmark",
+      "svg_guidelines": "Use inline SVG vector with gradient IDs #sunGrad (orange to crimson) and #waveGrad (cyan to deep royal blue) for crisp scaling on all screens."
+    }
+  },
+  "colors": {
+    "primary": "#002B49",
+    "primary_hover": "#001D33",
+    "secondary_ocean": "#0082C8",
+    "accent_cyan": "#00A8E8",
+    "accent_sun": "#FF5A1F",
+    "accent_gold": "#FF8A00",
+    "palm_green": "#10B981",
+    "background": "#FAF6F0",
+    "card_background": "#FFFFFF",
+    "card_border": "#E5DECF",
+    "text_main": "#0F172A",
+    "text_muted": "#475569",
+    "badge_open": "#059669",
+    "badge_closed": "#DC2626",
+    "gradients": {
+      "hero_overlay": "linear-gradient(185deg, rgba(0,43,73,0.85) 0%, rgba(0,130,200,0.60) 50%, rgba(250,246,240,0.95) 100%)",
+      "sun_glow": "linear-gradient(135deg, #FF8A00 0%, #FF5A1F 100%)",
+      "water_glow": "linear-gradient(135deg, #00A8E8 0%, #0082C8 100%)",
+      "tropical_card": "linear-gradient(180deg, #FFFFFF 0%, #F4EFE6 100%)"
+    }
+  },
+  "typography": {
+    "font_family_heading": "'Outfit', 'Cabinet Grotesk', 'Clash Display', sans-serif",
+    "font_family_body": "'DM Sans', 'Inter', system-ui, sans-serif",
+    "google_fonts_url": "https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=Outfit:wght@400;500;600;700;800;900&display=swap",
+    "scale": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-none",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight",
+      "h3": "text-xl sm:text-2xl font-bold",
+      "h4": "text-lg sm:text-xl font-semibold",
+      "body": "text-base leading-relaxed text-slate-700",
+      "caption": "text-xs font-medium uppercase tracking-wider text-slate-500"
+    }
+  },
+  "layout_architecture": {
+    "header": {
+      "type": "Glassmorphism Floating Nav",
+      "classes": "sticky top-0 z-50 backdrop-blur-xl bg-white/80 border-b border-amber-100/60 shadow-sm transition-all duration-300",
+      "components": [
+        "Brand Logo (Sun + Wave + Wordmark)",
+        "Dual Mode Switcher Tab (Day Use Passaportes vs Hospedagem Chalés)",
+        "Operating Status Badge ('Aberto Hoje' in green or 'Fechado' in red with live date)",
+        "Navigation Links (Atracões, Gastronomia, Preços, Localização, FAQ)",
+        "User Profile / Auth Button (Minhas Compras / Entrar / Cadastrar)",
+        "Cart Drawer Trigger with badge counter",
+        "Admin Portal quick switch (when logged in as admin/employee)"
+      ]
+    },
+    "hero_section": {
+      "type": "Interactive Dual-Portal Showcase",
+      "design": "Asymmetric Bento Grid with high-impact tropical water park hero image, overlay gradient, and quick booking widget",
+      "features": [
+        "Mode Selector Pills: '🎟️ Passaporte Day Use (Pulseiras)' & '🏡 Diárias na Hospedagem (Chalés)'",
+        "Instant Day Use Price Highlights: Fim de Semana (R$ 50,00), Dia Útil (R$ 40,00), Infantil c/ Doc (R$ 30,00)",
+        "Interactive Date Picker & Park Status Alert",
+        "Trust Badges: 'Ambiente Familiar', 'Piscina de Ondas & Tobogãs', 'Estacionamento Grátis'"
+      ]
+    },
+    "day_use_section": {
+      "id": "day-use",
+      "title": "Venda de Pulseiras & Passaporte Day Use",
+      "components": [
+        "Pricing Tier Cards with distinction between Weekdays (R$ 40), Weekends/Holidays (R$ 50), and Children (R$ 30 - apresentar documento)",
+        "Staff-Controlled Operating Calendar: Shows available/open dates marked by employees, blocked dates clearly styled with tooltips",
+        "Interactive Wristband Calculator: Add Adults, Weekday/Weekend selection, Children tickets, real-time Stripe checkout pre-calculation",
+        "Regulamento e Informações: Horário de funcionamento (09:00 às 17:30), regras de trajes de banho, armários e alimentação"
+      ]
+    },
+    "hospedagem_section": {
+      "id": "hospedagem",
+      "title": "Hospedagem & Diárias nos Chalés",
+      "components": [
+        "Lodging Gallery: Highlighting Chalé Família (até 6 pessoas), Suíte Master Casal, Bangalô Tropical",
+        "Photo Carousel / Modal Viewer with high quality interior/pool photos",
+        "Calendar Booking Selector: Select Check-In & Check-Out dates, calculate total nightly stays",
+        "Included Perks Badges: Café da Manhã Incluso, Acesso Livre ao Parque Aquático todos os dias da estada, Suporte 24h"
+      ]
+    },
+    "attractions_section": {
+      "id": "atracoes",
+      "title": "Nossas Atrações Te Esperam",
+      "grid": "Bento Grid Mode A (Tetris Asymmetry)",
+      "items": [
+        "Tobogãs Radicais (Mega Kamikaze & Rio Lento)",
+        "Piscina Infantil Temática com Balde Maluco",
+        "Piscina de Ondas Tropical com Bar Molhado",
+        "Área de Chalés e Descanso Arborizada"
+      ]
+    },
+    "user_system": {
+      "auth_modes": [
+        "JWT Email / Senha",
+        "Google OAuth Quick Login"
+      ],
+      "roles": [
+        "customer (Cliente)",
+        "employee (Funcionário / Atendente)",
+        "admin (Administrador Geral)"
+      ],
+      "customer_dashboard": [
+        "Minhas Pulseiras (Ingressos com QR Code para validação na entrada)",
+        "Minhas Reservas de Chalés (Datas, Status, Comprovante)",
+        "Histórico de Compras e Recibos Stripe"
+      ],
+      "admin_dashboard": [
+        "Calendário de Funcionamento (Clique simples para Abrir/Fechar dias para Day Use)",
+        "Gestão de Vendas de Pulseiras & Scanner/Validador de Ingressos",
+        "Gestão de Hospedagem (Cadastrar novos chalés, alterar fotos, preços de diárias)",
+        "Relatório Financeiro de Vendas (Stripe / Total faturado)",
+        "Lista de Clientes Cadastrados"
+      ]
+    }
+  },
+  "stripe_integration": {
+    "mode": "Live / Test Payment Modal & Checkout",
+    "currency": "BRL (R$)",
+    "wristband_prices": {
+      "weekend_holiday": 50.00,
+      "weekday": 40.00,
+      "child": 30.00
+    },
+    "features": [
+      "Instant Stripe Elements / Card Payment with BRL formatting",
+      "Order Confirmation screen with QR Code generation for gate entry",
+      "Email receipt simulation & ticket PDF download button"
+    ]
+  },
+  "image_urls": {
+    "hero_waterpark": "https://images.unsplash.com/photo-1704668961045-831f565e62bd?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "waterslide_action": "https://images.unsplash.com/photo-1701361650313-9b20b1d76820?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "palm_pool": "https://images.unsplash.com/photo-1742307385508-6a20f9ec3282?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "family_pool": "https://images.unsplash.com/photo-1648090272983-440e86555e8e?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "sunset_pool": "https://images.unsplash.com/photo-1618681850501-6e1aae4f916f?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "lounge_chairs": "https://images.unsplash.com/photo-1582719508461-905c673771fd?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "chale_suite_1": "https://images.unsplash.com/photo-1566665797739-1674de7a421a?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "chale_suite_2": "https://images.unsplash.com/photo-1559841644-08984562005a?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "chale_suite_3": "https://images.unsplash.com/photo-1631049421450-348ccd7f8949?crop=entropy&cs=srgb&fm=jpg&q=85"
+  },
+  "micro_interactions": {
+    "buttons": "Hover scale 1.02 with subtle inner glow, ripple effect on click, high contrast state transitions",
+    "cards": "Subtle border highlight in amber/cyan on hover, glassmorphism lift (-4px translate)",
+    "calendar": "Color-coded days: Green (Aberto), Red/Muted (Fechado), Blue (Selecionado), Gold (Feriado/Fim de Semana)",
+    "toasts": "Sonner notifications for tickets added to cart, date selection updates, admin day status toggles, payment success"
+  },
+  "instructions_to_main_agent": [
+    "Follow all pt-BR wording accurately: 'Pulseiras', 'Passaporte Day Use', 'Hospedagem', 'Chalés', 'Aberto hoje', 'Carrinho', 'Final de semana e feriados'.",
+    "Ensure all buttons, inputs, links, tabs, and key elements have explicit data-testid attributes (e.g. data-testid='tab-day-use', data-testid='buy-wristband-weekend-btn', data-testid='admin-toggle-open-day').",
+    "Ensure the operating calendar clearly displays park open vs closed days, which can be dynamically altered in the Admin/Employee portal.",
+    "Do NOT use pure dark gradients or generic Vercel SaaS templates. The design must feel sunny, tropical, aquatic, inviting, and professional.",
+    "Use Shadcn UI components heavily customized with the tropical palette (Outfit headings, warm sand backgrounds, ocean blue primary buttons).",
+    "Integrate Stripe payments cleanly with clear modal/page state, ticket validation QR codes, and customer booking management."
+  ]
+}
