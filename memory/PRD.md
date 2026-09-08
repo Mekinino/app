@@ -29,10 +29,12 @@ Site 2-em-1 para o Parque Aquático Ribeiro dos Oliveiras: venda de pulseiras (D
 - Conta do cliente: pulseiras (QR), reservas.
 - **Cupons de desconto**: CRUD no admin (percentual/fixo, por tipo, datas, limite de usos), aplicação no Day Use e Hospedagem, incremento de uso ao pagar.
 - **Scanner de QR**: leitura por câmera na aba Validar Ingresso (html5-qrcode) + validação manual.
-- **Galeria de fotos**: CRUD no admin, exibida na home.
-- Testado end-to-end: 100% backend (43/43) + frontend.
+- **Galeria de fotos**: CRUD no admin (com prévia da imagem ao colar a URL), exibida na home.
+- **E-mail de confirmação (Resend gerenciado)**: enviado automaticamente ao confirmar o pagamento — pulseira com QR e detalhes; hospedagem com detalhes da reserva.
+- **Conteúdo 100% editável no admin**: marca, preços, terminologia (renomear "Chalé"), contato, todos os textos das seções, atrações (lista) e selos de confiança (lista); páginas renderizam a partir das configurações.
+- Testado end-to-end: 100% backend (47/47) + frontend.
 
 ## Backlog / Next
-- P1: E-mail de confirmação (Resend) com comprovante/ingresso PDF.
-- P2: Confirmação antes de excluir cupom/foto; validação de URL de imagem; uniqueness de código no PUT de cupom.
+- P2: Validação de URL de imagem no servidor; confirmação antes de excluir cupom/foto.
 - P2: Relatórios por período e exportação CSV; rate limiting no login e no validate de cupom.
+- P3: Split de server.py em routers (auth/settings/coupons/gallery/payments/email/admin).

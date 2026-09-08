@@ -17,6 +17,11 @@ import bcrypt
 import jwt
 import stripe
 import httpx
+import re
+import ipaddress
+from html import escape
+from html.parser import HTMLParser
+from urllib.parse import urlparse
 
 # ---------------------------------------------------------------------------
 # Setup
@@ -237,6 +242,146 @@ class GalleryInput(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Email (Emergent managed Resend)
+# ---------------------------------------------------------------------------
+EMAIL_BASE_URL = "https://integrations.emergentagent.com"
+EMAIL_KEY = os.environ.get("EMERGENT_EMAIL_KEY")
+EMAIL_FROM_NAME = os.environ.get("EMAIL_FROM_NAME", "Parque Aquático Ribeiro dos Oliveiras")
+EMAIL_REPLY_TO = os.environ.get("EMAIL_REPLY_TO")
+
+_SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "is.gd", "cutt.ly", "goo.gl", "rebrand.ly")
+_CRED_ASK = ("reply with your password", "reply with the code", "send your password", "cvv",
+             "send us your password", "enter your password below", "confirm your card number",
+             "your full card number", "seed phrase", "recovery phrase", "verify your card",
+             "social security number", "confirm your bank details")
+_HOSTISH = re.compile(r"\b(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})", re.I)
+
+
+def _host_ok(host: str) -> bool:
+    if not host or "xn--" in host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    return not any(host == s or host.endswith("." + s) for s in _SHORTENERS)
+
+
+def _same_site(shown: str, real: str) -> bool:
+    return shown == real or real.endswith("." + shown) or shown.endswith("." + real)
+
+
+class _EmailScan(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags, self.urls, self.anchors = set(), [], []
+        self._href, self._text = None, []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.add(tag.lower())
+        self.urls += [v for k, v in attrs if k.lower() in ("href", "src") and v]
+        if tag.lower() == "a":
+            self._href = dict((k.lower(), v) for k, v in attrs).get("href")
+            self._text = []
+
+    def handle_data(self, data):
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "a" and self._href is not None:
+            self.anchors.append((self._href, "".join(self._text)))
+            self._href, self._text = None, []
+
+
+def _assert_safe_email(subject: str, html: str) -> None:
+    scan = _EmailScan(); scan.feed(html)
+    if scan.tags & {"form", "input", "textarea", "select"}:
+        raise ValueError("No forms or input fields in email (G2)")
+    body = f"{subject}\n{html}".lower()
+    for p in _CRED_ASK:
+        if p in body:
+            raise ValueError(f"Email asks the recipient for credentials: {p!r} (G2)")
+    for url in scan.urls:
+        low = url.strip().lower()
+        if low.startswith(("mailto:", "tel:", "cid:", "#")):
+            continue
+        if not low.startswith("https://"):
+            raise ValueError(f"Email links/assets must be absolute https: {url!r} (G3)")
+        host = urlparse(low).hostname or ""
+        if not _host_ok(host) or urlparse(low).username is not None:
+            raise ValueError(f"Shortened, numeric-host or credential-bearing URL: {url!r} (G3)")
+    for href, text in scan.anchors:
+        real = urlparse(href.strip().lower()).hostname or ""
+        if not real:
+            continue
+        for m in _HOSTISH.finditer(text):
+            if not _same_site(m.group(1).lower(), real):
+                raise ValueError(f"Anchor text {m.group(1)!r} ≠ real link host {real!r} (G3)")
+
+
+async def send_email(*, to: str, subject: str, html: str):
+    if not EMAIL_KEY:
+        logger.warning("EMERGENT_EMAIL_KEY not set — skipping email")
+        return None
+    _assert_safe_email(subject, html)
+    payload = {"to": [to], "subject": subject, "html": html, "from_name": EMAIL_FROM_NAME}
+    if EMAIL_REPLY_TO:
+        payload["contact_email"] = EMAIL_REPLY_TO
+    async with httpx.AsyncClient(timeout=30) as hc:
+        resp = await hc.post(f"{EMAIL_BASE_URL}/api/v1/email/send",
+                             headers={"X-Email-Key": EMAIL_KEY}, json=payload)
+    resp.raise_for_status()
+    return resp.json().get("id")
+
+
+def _email_shell(inner: str) -> str:
+    return (f'<table role="presentation" width="100%" style="background:#FAF6F0;padding:24px">'
+            f'<tr><td align="center"><table role="presentation" width="560" '
+            f'style="background:#fff;border-radius:16px;overflow:hidden;font-family:Arial,sans-serif">'
+            f'<tr><td style="background:#002B49;padding:20px 28px;color:#fff;font-size:18px;font-weight:bold">'
+            f'{escape(EMAIL_FROM_NAME)}</td></tr>'
+            f'<tr><td style="padding:28px;color:#0F172A;font-size:15px;line-height:1.6">{inner}'
+            f'<p style="font-size:12px;color:#888;margin-top:24px">Enviado por {escape(EMAIL_FROM_NAME)}. '
+            f'Nunca pedimos sua senha ou dados de cartão por e-mail.</p></td></tr>'
+            f'</table></td></tr></table>')
+
+
+def _brl(v):
+    return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+async def _send_wristband_email(order: dict):
+    qr = f"https://api.qrserver.com/v1/create-qr-code/?size=200x200&data={order['ticket_code']}"
+    inner = (
+        f"<p>Olá {escape(order['user_name'])}, sua compra foi confirmada! 🎉</p>"
+        f"<p><strong>Passaporte Day Use</strong><br>Data: {escape(order['date'])}<br>"
+        f"Adultos: {order['adults']} · Crianças: {order['children']}<br>"
+        f"Total pago: <strong>{_brl(order['total'])}</strong></p>"
+        f"<p>Apresente o QR Code abaixo na entrada:</p>"
+        f'<p style="text-align:center"><img src="{qr}" alt="QR" width="200" height="200" '
+        f'style="border:1px solid #eee;border-radius:12px"/></p>'
+        f'<p style="text-align:center;font-family:monospace;font-weight:bold;font-size:16px">{escape(order["ticket_code"])}</p>'
+    )
+    await send_email(to=order["user_email"], subject=f"Ingresso confirmado — Day Use {order['date']}",
+                     html=_email_shell(inner))
+
+
+async def _send_lodging_email(b: dict):
+    inner = (
+        f"<p>Olá {escape(b['user_name'])}, sua reserva foi confirmada! 🏝️</p>"
+        f"<p><strong>{escape(b['lodging_name'])}</strong><br>"
+        f"Check-in: {escape(b['check_in'])} · Check-out: {escape(b['check_out'])}<br>"
+        f"Diárias: {b['nights']} · Hóspedes: {b['guests']}<br>"
+        f"Total pago: <strong>{_brl(b['total'])}</strong></p>"
+        f"<p>Estamos ansiosos para receber você! Guarde este e-mail como comprovante.</p>"
+    )
+    await send_email(to=b["user_email"], subject=f"Reserva confirmada — {b['lodging_name']}",
+                     html=_email_shell(inner))
+
+
+# ---------------------------------------------------------------------------
 # Defaults / seed
 # ---------------------------------------------------------------------------
 DEFAULT_SETTINGS = {
@@ -255,6 +400,27 @@ DEFAULT_SETTINGS = {
     "price_weekend": 50.0,
     "price_child": 30.0,
     "hero_image": "https://images.unsplash.com/photo-1704668961045-831f565e62bd?crop=entropy&cs=srgb&fm=jpg&q=85",
+    "lodging_label_singular": "Acomodação",
+    "lodging_label_plural": "Acomodações",
+    "dayuse_eyebrow": "Passaporte Day Use",
+    "dayuse_title": "Compre suas pulseiras",
+    "dayuse_subtitle": "Escolha uma data disponível no calendário e monte seu pedido. Pagamento seguro via Stripe.",
+    "hospedagem_eyebrow": "Hospedagem & Diárias",
+    "hospedagem_title": "Fique conosco",
+    "hospedagem_subtitle": "Reserve sua estadia e aproveite acesso livre ao parque durante todos os dias. Café da manhã incluso.",
+    "attractions_title": "Nossas atrações te esperam",
+    "attractions_subtitle": "Um dia inteiro de diversão para todas as idades.",
+    "attractions": [
+        {"title": "Tobogãs Radicais", "desc": "Mega Kamikaze e Rio Lento para toda a adrenalina.", "image": "https://images.unsplash.com/photo-1701361650313-9b20b1d76820?crop=entropy&cs=srgb&fm=jpg&q=85"},
+        {"title": "Piscina de Ondas", "desc": "Ondas tropicais com bar molhado.", "image": "https://images.unsplash.com/photo-1742307385508-6a20f9ec3282?crop=entropy&cs=srgb&fm=jpg&q=85"},
+        {"title": "Área Infantil", "desc": "Balde maluco e piscina temática.", "image": "https://images.unsplash.com/photo-1648090272983-440e86555e8e?crop=entropy&cs=srgb&fm=jpg&q=85"},
+        {"title": "Espaço de Descanso", "desc": "Descanso cercado pela natureza.", "image": "https://images.unsplash.com/photo-1582719508461-905c673771fd?crop=entropy&cs=srgb&fm=jpg&q=85"},
+    ],
+    "trust_badges": ["Ambiente familiar", "Piscinas & Tobogãs", "Estacionamento grátis", "Área verde"],
+    "cta_title": "Pronto para o mergulho?",
+    "cta_subtitle": "Garanta suas pulseiras ou reserve sua estadia agora mesmo.",
+    "gallery_title": "Galeria de fotos",
+    "gallery_subtitle": "Momentos reais no nosso parque.",
 }
 
 
@@ -407,14 +573,20 @@ async def logout(request: Request, response: Response):
 @api.get("/settings")
 async def get_settings():
     s = await db.settings.find_one({"id": "site"}, {"_id": 0})
-    return s or DEFAULT_SETTINGS
+    if not s:
+        return DEFAULT_SETTINGS
+    # Backfill any newly-added default keys so the frontend always has them
+    merged = {**DEFAULT_SETTINGS, **s}
+    return merged
 
 
 @api.put("/settings")
-async def update_settings(inp: SettingsInput, user=Depends(require_admin)):
-    patch = {k: v for k, v in inp.model_dump().items() if v is not None}
+async def update_settings(request: Request, user=Depends(require_admin)):
+    body = await request.json()
+    patch = {k: v for k, v in body.items() if k != "id" and v is not None}
     await db.settings.update_one({"id": "site"}, {"$set": patch}, upsert=True)
-    return await db.settings.find_one({"id": "site"}, {"_id": 0})
+    s = await db.settings.find_one({"id": "site"}, {"_id": 0})
+    return {**DEFAULT_SETTINGS, **s}
 
 
 # ---------------------------------------------------------------------------
@@ -682,6 +854,16 @@ async def _mark_paid(session_id: str):
     code = (tx.get("metadata") or {}).get("coupon")
     if code:
         await db.coupons.update_one({"code": code}, {"$inc": {"used_count": 1}})
+    # Confirmation emails (best-effort; never block payment confirmation)
+    try:
+        order = await db.wristband_orders.find_one({"session_id": session_id}, {"_id": 0})
+        if order:
+            await _send_wristband_email(order)
+        booking = await db.bookings.find_one({"session_id": session_id}, {"_id": 0})
+        if booking:
+            await _send_lodging_email(booking)
+    except Exception as e:
+        logger.error(f"Confirmation email failed: {e}")
 
 
 @api.get("/payments/status/{session_id}")

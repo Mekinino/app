@@ -286,6 +286,13 @@ function GalleryAdmin() {
           <input data-testid="gallery-caption" placeholder="Legenda (opcional)" value={caption} onChange={(e) => setCaption(e.target.value)} className="flex-1 rounded-xl border border-input px-4 py-2.5" />
           <button data-testid="add-gallery-btn" onClick={add} className="rounded-full bg-brand-navy text-white font-bold px-6 py-2.5 flex items-center gap-2"><Plus className="h-4 w-4" /> Adicionar</button>
         </div>
+        {url.trim() && (
+          <div className="mt-4" data-testid="gallery-preview">
+            <p className="text-xs font-semibold text-brand-navy/60 mb-2">Prévia:</p>
+            <img src={url} alt="Prévia" onError={(e) => { e.currentTarget.style.display = "none"; }} onLoad={(e) => { e.currentTarget.style.display = "block"; }}
+              className="w-full max-w-sm h-48 object-cover rounded-2xl border border-amber-100" />
+          </div>
+        )}
       </div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {rows.map((g) => (
@@ -389,44 +396,133 @@ function Customers() {
   );
 }
 
-/* ---------------- Settings ---------------- */
+/* ---------------- Settings (100% editável) ---------------- */
 function SettingsAdmin() {
   const [s, setS] = useState(null);
   useEffect(() => { api.get("/settings").then(({ data }) => setS(data)); }, []);
   if (!s) return <Loader2 className="animate-spin text-brand-cyan" />;
+
+  const upd = (k, v) => setS({ ...s, [k]: v });
   const f = (k, label, type = "text") => (
     <label className="text-sm font-semibold text-brand-navy block">{label}
-      <input type={type} value={s[k] ?? ""} onChange={(e) => setS({ ...s, [k]: type === "number" ? +e.target.value : e.target.value })} data-testid={`setting-${k}`} className="mt-1 w-full rounded-xl border border-input px-4 py-2.5" />
+      <input type={type} value={s[k] ?? ""} onChange={(e) => upd(k, type === "number" ? +e.target.value : e.target.value)} data-testid={`setting-${k}`} className="mt-1 w-full rounded-xl border border-input px-4 py-2.5" />
     </label>
   );
+  const ta = (k, label, rows = 3) => (
+    <label className="text-sm font-semibold text-brand-navy block">{label}
+      <textarea value={s[k] ?? ""} onChange={(e) => upd(k, e.target.value)} data-testid={`setting-${k}`} rows={rows} className="mt-1 w-full rounded-xl border border-input px-4 py-2.5" />
+    </label>
+  );
+
+  const setAttr = (i, key, val) => { const arr = [...(s.attractions || [])]; arr[i] = { ...arr[i], [key]: val }; upd("attractions", arr); };
+  const addAttr = () => upd("attractions", [...(s.attractions || []), { title: "", desc: "", image: "" }]);
+  const delAttr = (i) => upd("attractions", (s.attractions || []).filter((_, x) => x !== i));
+
+  const setBadge = (i, val) => { const arr = [...(s.trust_badges || [])]; arr[i] = val; upd("trust_badges", arr); };
+  const addBadge = () => upd("trust_badges", [...(s.trust_badges || []), ""]);
+  const delBadge = (i) => upd("trust_badges", (s.trust_badges || []).filter((_, x) => x !== i));
+
   const save = async () => {
     try {
-      const { data } = await api.put("/settings", s); setS(data); toast.success("Configurações salvas");
+      const clean = { ...s,
+        attractions: (s.attractions || []).filter((a) => a.title || a.image),
+        trust_badges: (s.trust_badges || []).filter(Boolean) };
+      const { data } = await api.put("/settings", clean); setS(data); toast.success("Configurações salvas");
     } catch (e) { toast.error(formatApiError(e.response?.data?.detail)); }
   };
+
+  const Section = ({ title, children }) => (
+    <div className="bg-white rounded-3xl p-6 shadow-sm border border-amber-100">
+      <h3 className="font-display font-bold text-lg text-brand-navy mb-4">{title}</h3>
+      {children}
+    </div>
+  );
+
   return (
-    <div className="bg-white rounded-3xl p-6 shadow-sm border border-amber-100 max-w-3xl">
-      <div className="grid sm:grid-cols-2 gap-4">
-        {f("park_name", "Nome do parque")}
-        {f("tagline", "Slogan")}
-        {f("price_weekday", "Preço dia útil (R$)", "number")}
-        {f("price_weekend", "Preço fim de semana/feriado (R$)", "number")}
-        {f("price_child", "Preço infantil (R$)", "number")}
-        {f("opening_hours", "Horário de funcionamento")}
-        {f("phone", "Telefone")}
-        {f("whatsapp", "WhatsApp (só números)")}
-        {f("email", "E-mail")}
-        {f("instagram", "Instagram")}
-        {f("address", "Endereço")}
-        {f("hero_image", "Imagem de destaque (URL)")}
-      </div>
-      <label className="text-sm font-semibold text-brand-navy block mt-4">Sobre o parque
-        <textarea value={s.about_text ?? ""} onChange={(e) => setS({ ...s, about_text: e.target.value })} rows={3} className="mt-1 w-full rounded-xl border border-input px-4 py-2.5" />
-      </label>
-      <label className="text-sm font-semibold text-brand-navy block mt-4">Regras / informações
-        <textarea value={s.rules_text ?? ""} onChange={(e) => setS({ ...s, rules_text: e.target.value })} rows={3} className="mt-1 w-full rounded-xl border border-input px-4 py-2.5" />
-      </label>
-      <button data-testid="save-settings-btn" onClick={save} className="mt-5 rounded-full bg-brand-navy text-white font-bold px-8 py-3 flex items-center gap-2"><Save className="h-4 w-4" /> Salvar configurações</button>
+    <div className="space-y-6 max-w-4xl">
+      <Section title="Identidade da marca">
+        <div className="grid sm:grid-cols-2 gap-4">
+          {f("park_name", "Nome do parque")}
+          {f("tagline", "Título principal (hero)")}
+          {f("hero_image", "Imagem de destaque (URL)")}
+          {f("opening_hours", "Horário de funcionamento")}
+        </div>
+        <div className="mt-4">{ta("about_text", "Descrição / subtítulo do hero")}</div>
+      </Section>
+
+      <Section title="Preços das pulseiras">
+        <div className="grid sm:grid-cols-3 gap-4">
+          {f("price_weekday", "Dia útil (R$)", "number")}
+          {f("price_weekend", "Fim de semana/feriado (R$)", "number")}
+          {f("price_child", "Infantil (R$)", "number")}
+        </div>
+      </Section>
+
+      <Section title="Terminologia">
+        <div className="grid sm:grid-cols-2 gap-4">
+          {f("lodging_label_singular", "Nome da acomodação (singular)")}
+          {f("lodging_label_plural", "Nome da acomodação (plural)")}
+        </div>
+        <p className="text-xs text-brand-navy/50 mt-2">Ex.: troque "Chalé" por "Acomodação", "Suíte", "Cabana", etc.</p>
+      </Section>
+
+      <Section title="Contato & redes">
+        <div className="grid sm:grid-cols-2 gap-4">
+          {f("phone", "Telefone")}
+          {f("whatsapp", "WhatsApp (só números)")}
+          {f("email", "E-mail")}
+          {f("instagram", "Instagram")}
+          {f("address", "Endereço")}
+        </div>
+      </Section>
+
+      <Section title="Textos das seções">
+        <div className="grid sm:grid-cols-2 gap-4">
+          {f("dayuse_eyebrow", "Day Use — rótulo")}
+          {f("dayuse_title", "Day Use — título")}
+          {f("hospedagem_eyebrow", "Hospedagem — rótulo")}
+          {f("hospedagem_title", "Hospedagem — título")}
+          {f("attractions_title", "Atrações — título")}
+          {f("gallery_title", "Galeria — título")}
+          {f("cta_title", "Chamada final — título")}
+        </div>
+        <div className="grid sm:grid-cols-2 gap-4 mt-4">
+          {ta("dayuse_subtitle", "Day Use — subtítulo", 2)}
+          {ta("hospedagem_subtitle", "Hospedagem — subtítulo", 2)}
+          {ta("attractions_subtitle", "Atrações — subtítulo", 2)}
+          {ta("gallery_subtitle", "Galeria — subtítulo", 2)}
+          {ta("cta_subtitle", "Chamada final — subtítulo", 2)}
+          {ta("rules_text", "Regras / informações", 2)}
+        </div>
+      </Section>
+
+      <Section title="Atrações (página inicial)">
+        <div className="space-y-4">
+          {(s.attractions || []).map((a, i) => (
+            <div key={i} className="grid sm:grid-cols-[1fr_1fr_1fr_auto] gap-2 items-start bg-brand-sand rounded-xl p-3">
+              <input placeholder="Título" value={a.title} onChange={(e) => setAttr(i, "title", e.target.value)} className="rounded-lg border border-input px-3 py-2" />
+              <input placeholder="Descrição" value={a.desc} onChange={(e) => setAttr(i, "desc", e.target.value)} className="rounded-lg border border-input px-3 py-2" />
+              <input placeholder="URL da imagem" value={a.image} onChange={(e) => setAttr(i, "image", e.target.value)} className="rounded-lg border border-input px-3 py-2" />
+              <button onClick={() => delAttr(i)} className="rounded-lg bg-rose-50 text-rose-500 px-3 py-2"><Trash2 className="h-4 w-4" /></button>
+            </div>
+          ))}
+        </div>
+        <button data-testid="add-attraction-btn" onClick={addAttr} className="mt-3 inline-flex items-center gap-2 rounded-full bg-brand-sand text-brand-navy font-semibold px-4 py-2 text-sm"><Plus className="h-4 w-4" /> Adicionar atração</button>
+      </Section>
+
+      <Section title="Selos de confiança">
+        <div className="space-y-2">
+          {(s.trust_badges || []).map((b, i) => (
+            <div key={i} className="flex gap-2">
+              <input value={b} onChange={(e) => setBadge(i, e.target.value)} className="flex-1 rounded-lg border border-input px-3 py-2" />
+              <button onClick={() => delBadge(i)} className="rounded-lg bg-rose-50 text-rose-500 px-3"><Trash2 className="h-4 w-4" /></button>
+            </div>
+          ))}
+        </div>
+        <button data-testid="add-badge-btn" onClick={addBadge} className="mt-3 inline-flex items-center gap-2 rounded-full bg-brand-sand text-brand-navy font-semibold px-4 py-2 text-sm"><Plus className="h-4 w-4" /> Adicionar selo</button>
+      </Section>
+
+      <button data-testid="save-settings-btn" onClick={save} className="rounded-full bg-brand-navy text-white font-bold px-8 py-3 flex items-center gap-2 sticky bottom-4 shadow-xl"><Save className="h-4 w-4" /> Salvar todas as configurações</button>
     </div>
   );
 }

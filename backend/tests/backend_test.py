@@ -399,3 +399,78 @@ class TestValidateEmpty:
         r = admin_session.post(f"{API}/admin/validate-ticket",
                                json={"ticket_code": ""}, timeout=10)
         assert r.status_code == 400
+
+
+# ------------------------ Iteration 3: expanded settings / merge / arrays ------------------------
+class TestSettingsExpanded:
+    """Verify expanded DEFAULT_SETTINGS keys and PUT merge/backfill behavior."""
+
+    def test_get_returns_expanded_keys(self):
+        r = requests.get(f"{API}/settings", timeout=10)
+        assert r.status_code == 200
+        d = r.json()
+        for k in ["lodging_label_plural", "lodging_label_singular",
+                  "dayuse_title", "dayuse_subtitle", "dayuse_eyebrow",
+                  "hospedagem_title", "hospedagem_subtitle", "hospedagem_eyebrow",
+                  "attractions_title", "attractions_subtitle",
+                  "cta_title", "cta_subtitle",
+                  "gallery_title", "gallery_subtitle",
+                  "attractions", "trust_badges"]:
+            assert k in d, f"missing key {k}"
+        assert isinstance(d["attractions"], list)
+        assert isinstance(d["trust_badges"], list)
+        assert all(isinstance(a, dict) and "title" in a for a in d["attractions"])
+
+    def test_put_arbitrary_key_persists_and_backfills_defaults(self, admin_session):
+        # PUT an arbitrary custom key + change lodging_label_plural
+        patch = {"lodging_label_plural": "TEST_Chalés", "custom_marker_x": "hello"}
+        r = admin_session.put(f"{API}/settings", json=patch, timeout=10)
+        assert r.status_code == 200
+        d = r.json()
+        # merged with defaults
+        assert d["lodging_label_plural"] == "TEST_Chalés"
+        assert d["custom_marker_x"] == "hello"
+        # defaults still present
+        assert d["park_name"]
+        assert d["cta_title"]
+        # GET returns same
+        r2 = requests.get(f"{API}/settings", timeout=10).json()
+        assert r2["lodging_label_plural"] == "TEST_Chalés"
+        assert r2["custom_marker_x"] == "hello"
+        assert "attractions" in r2
+        # restore
+        admin_session.put(f"{API}/settings",
+                          json={"lodging_label_plural": "Acomodações"}, timeout=10)
+
+    def test_put_attractions_and_badges_roundtrip(self, admin_session):
+        new_attr = [{"title": "TEST Atracao", "desc": "d", "image": "https://example.com/a.jpg"}]
+        new_badges = ["TEST Selo A", "TEST Selo B"]
+        r = admin_session.put(f"{API}/settings",
+                              json={"attractions": new_attr, "trust_badges": new_badges}, timeout=10)
+        assert r.status_code == 200
+        d = r.json()
+        assert d["attractions"] == new_attr
+        assert d["trust_badges"] == new_badges
+        # persist
+        r2 = requests.get(f"{API}/settings", timeout=10).json()
+        assert r2["attractions"] == new_attr
+        assert r2["trust_badges"] == new_badges
+        # restore defaults for arrays
+        default_attr = [
+            {"title": "Tobogãs Radicais", "desc": "Mega Kamikaze e Rio Lento para toda a adrenalina.",
+             "image": "https://images.unsplash.com/photo-1701361650313-9b20b1d76820?crop=entropy&cs=srgb&fm=jpg&q=85"},
+            {"title": "Piscina de Ondas", "desc": "Ondas tropicais com bar molhado.",
+             "image": "https://images.unsplash.com/photo-1742307385508-6a20f9ec3282?crop=entropy&cs=srgb&fm=jpg&q=85"},
+            {"title": "Área Infantil", "desc": "Balde maluco e piscina temática.",
+             "image": "https://images.unsplash.com/photo-1648090272983-440e86555e8e?crop=entropy&cs=srgb&fm=jpg&q=85"},
+            {"title": "Espaço de Descanso", "desc": "Descanso cercado pela natureza.",
+             "image": "https://images.unsplash.com/photo-1582719508461-905c673771fd?crop=entropy&cs=srgb&fm=jpg&q=85"},
+        ]
+        default_badges = ["Ambiente familiar", "Piscinas & Tobogãs", "Estacionamento grátis", "Área verde"]
+        admin_session.put(f"{API}/settings",
+                          json={"attractions": default_attr, "trust_badges": default_badges}, timeout=10)
+
+    def test_health_after_email_module_loaded(self):
+        # Server healthy → email module import + helpers did not crash server
+        r = requests.get(f"{API}/settings", timeout=10)
+        assert r.status_code == 200

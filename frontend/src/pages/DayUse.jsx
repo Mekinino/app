@@ -77,9 +77,9 @@ export default function DayUse() {
       <Header />
       <div className="max-w-7xl mx-auto px-6 py-10">
         <div className="mb-8">
-          <span className="inline-flex items-center gap-2 text-brand-sun font-bold text-xs uppercase tracking-widest"><Ticket className="h-4 w-4" /> Passaporte Day Use</span>
-          <h1 className="font-display text-4xl sm:text-5xl font-extrabold text-brand-navy tracking-tight mt-1">Compre suas pulseiras</h1>
-          <p className="text-brand-navy/60 mt-2">Escolha uma data disponível no calendário e monte seu pedido. Pagamento seguro via Stripe.</p>
+          <span className="inline-flex items-center gap-2 text-brand-sun font-bold text-xs uppercase tracking-widest"><Ticket className="h-4 w-4" /> {s.dayuse_eyebrow}</span>
+          <h1 className="font-display text-4xl sm:text-5xl font-extrabold text-brand-navy tracking-tight mt-1">{s.dayuse_title}</h1>
+          <p className="text-brand-navy/60 mt-2">{s.dayuse_subtitle}</p>
         </div>
 
         <div className="grid lg:grid-cols-2 gap-6">

@@ -102,16 +102,20 @@ function BookingModal({ lodging, onClose }) {
 export default function Hospedagem() {
   const [lodging, setLodging] = useState([]);
   const [selected, setSelected] = useState(null);
-  useEffect(() => { api.get("/lodging").then(({ data }) => setLodging(data)); }, []);
+  const [s, setS] = useState({});
+  useEffect(() => {
+    api.get("/lodging").then(({ data }) => setLodging(data));
+    api.get("/settings").then(({ data }) => setS(data)).catch(() => {});
+  }, []);
 
   return (
     <div className="min-h-screen bg-brand-sand">
       <Header />
       <div className="max-w-7xl mx-auto px-6 py-10">
         <div className="mb-8">
-          <span className="inline-flex items-center gap-2 text-brand-cyan font-bold text-xs uppercase tracking-widest"><BedDouble className="h-4 w-4" /> Hospedagem & Diárias</span>
-          <h1 className="font-display text-4xl sm:text-5xl font-extrabold text-brand-navy tracking-tight mt-1">Fique conosco</h1>
-          <p className="text-brand-navy/60 mt-2 max-w-2xl">Reserve seu chalé e aproveite acesso livre ao parque durante toda a estada. Café da manhã incluso.</p>
+          <span className="inline-flex items-center gap-2 text-brand-cyan font-bold text-xs uppercase tracking-widest"><BedDouble className="h-4 w-4" /> {s.hospedagem_eyebrow || "Hospedagem & Diárias"}</span>
+          <h1 className="font-display text-4xl sm:text-5xl font-extrabold text-brand-navy tracking-tight mt-1">{s.hospedagem_title || "Fique conosco"}</h1>
+          <p className="text-brand-navy/60 mt-2 max-w-2xl">{s.hospedagem_subtitle}</p>
         </div>
 
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
