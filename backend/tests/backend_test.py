@@ -256,3 +256,146 @@ class TestAdminReport:
         assert r.status_code == 200
         # pending status -> valid False
         assert r.json()["valid"] is False
+
+
+# ------------------------ coupons ------------------------
+class TestCoupons:
+    coupon_id = None
+    code = f"TEST{int(time.time())}"
+
+    def test_customer_cannot_list(self, customer_session):
+        r = customer_session.get(f"{API}/coupons", timeout=10)
+        assert r.status_code == 403
+
+    def test_admin_create_percent(self, admin_session):
+        payload = {"code": TestCoupons.code, "kind": "percent", "value": 20,
+                   "applies_to": "both", "active": True, "max_uses": 0}
+        r = admin_session.post(f"{API}/coupons", json=payload, timeout=10)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["code"] == TestCoupons.code.upper()
+        assert d["value"] == 20
+        assert d["used_count"] == 0
+        TestCoupons.coupon_id = d["id"]
+
+    def test_admin_list_contains_new(self, admin_session):
+        r = admin_session.get(f"{API}/coupons", timeout=10)
+        assert r.status_code == 200
+        codes = [c["code"] for c in r.json()]
+        assert TestCoupons.code.upper() in codes
+
+    def test_duplicate_code_rejected(self, admin_session):
+        r = admin_session.post(f"{API}/coupons",
+            json={"code": TestCoupons.code, "kind": "percent", "value": 10,
+                  "applies_to": "both", "active": True}, timeout=10)
+        assert r.status_code == 400
+
+    def test_validate_public_percent(self):
+        r = requests.post(f"{API}/coupons/validate",
+            json={"code": TestCoupons.code, "applies_to": "wristband", "subtotal": 100.0}, timeout=10)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["valid"] is True
+        assert d["discount"] == 20.0
+        assert d["total"] == 80.0
+
+    def test_validate_wrong_code(self):
+        r = requests.post(f"{API}/coupons/validate",
+            json={"code": "NOPE_XYZ_123", "applies_to": "wristband", "subtotal": 100.0}, timeout=10)
+        assert r.status_code == 400
+
+    def test_validate_wrong_type(self, admin_session):
+        # create wristband-only coupon
+        code2 = f"WBONLY{int(time.time())}"
+        admin_session.post(f"{API}/coupons",
+            json={"code": code2, "kind": "fixed", "value": 5, "applies_to": "wristband",
+                  "active": True}, timeout=10)
+        r = requests.post(f"{API}/coupons/validate",
+            json={"code": code2, "applies_to": "lodging", "subtotal": 100.0}, timeout=10)
+        assert r.status_code == 400
+        # cleanup
+        cs = admin_session.get(f"{API}/coupons", timeout=10).json()
+        cid = next(c["id"] for c in cs if c["code"] == code2.upper())
+        admin_session.delete(f"{API}/coupons/{cid}", timeout=10)
+
+    def test_checkout_wristband_with_coupon(self, customer_session, admin_session):
+        # ensure day is open (cross-worker safety)
+        admin_session.post(f"{API}/operating-days",
+                           json={"date": FUTURE_OPEN, "is_open": True, "is_holiday": False}, timeout=10)
+        r = customer_session.post(f"{API}/checkout/wristband",
+            json={"date": FUTURE_OPEN, "adults": 2, "children": 0,
+                  "coupon_code": TestCoupons.code, "origin_url": BASE_URL}, timeout=20)
+        assert r.status_code == 200, r.text
+        assert "stripe.com" in r.json()["checkout_url"]
+
+    def test_checkout_wristband_invalid_coupon(self, customer_session):
+        r = customer_session.post(f"{API}/checkout/wristband",
+            json={"date": FUTURE_OPEN, "adults": 1, "children": 0,
+                  "coupon_code": "DOES_NOT_EXIST", "origin_url": BASE_URL}, timeout=15)
+        assert r.status_code == 400
+
+    def test_checkout_lodging_with_coupon(self, customer_session):
+        lid = requests.get(f"{API}/lodging", timeout=10).json()[0]["id"]
+        ci = (date.today() + timedelta(days=40)).isoformat()
+        co = (date.today() + timedelta(days=42)).isoformat()
+        r = customer_session.post(f"{API}/checkout/lodging",
+            json={"lodging_id": lid, "check_in": ci, "check_out": co,
+                  "guests": 2, "coupon_code": TestCoupons.code, "origin_url": BASE_URL}, timeout=20)
+        assert r.status_code == 200, r.text
+        assert "stripe.com" in r.json()["checkout_url"]
+
+    def test_admin_update_coupon(self, admin_session):
+        r = admin_session.put(f"{API}/coupons/{TestCoupons.coupon_id}",
+            json={"code": TestCoupons.code, "kind": "percent", "value": 15,
+                  "applies_to": "both", "active": True, "max_uses": 0}, timeout=10)
+        assert r.status_code == 200
+        assert r.json()["value"] == 15
+
+    def test_admin_delete_coupon(self, admin_session):
+        r = admin_session.delete(f"{API}/coupons/{TestCoupons.coupon_id}", timeout=10)
+        assert r.status_code == 200
+        # verify gone
+        cs = admin_session.get(f"{API}/coupons", timeout=10).json()
+        assert TestCoupons.code.upper() not in [c["code"] for c in cs]
+
+
+# ------------------------ gallery ------------------------
+class TestGallery:
+    photo_id = None
+
+    def test_public_list(self):
+        r = requests.get(f"{API}/gallery", timeout=10)
+        assert r.status_code == 200
+        assert isinstance(r.json(), list)
+
+    def test_customer_cannot_add(self, customer_session):
+        r = customer_session.post(f"{API}/gallery",
+            json={"url": "https://example.com/x.jpg", "caption": "no"}, timeout=10)
+        assert r.status_code == 403
+
+    def test_admin_add(self, admin_session):
+        r = admin_session.post(f"{API}/gallery",
+            json={"url": "https://images.unsplash.com/photo-test-abc.jpg",
+                  "caption": "TEST photo"}, timeout=10)
+        assert r.status_code == 200
+        d = r.json()
+        assert d["url"].endswith("test-abc.jpg")
+        assert d["caption"] == "TEST photo"
+        TestGallery.photo_id = d["id"]
+        # public GET
+        pub = requests.get(f"{API}/gallery", timeout=10).json()
+        assert any(p["id"] == TestGallery.photo_id for p in pub)
+
+    def test_admin_delete(self, admin_session):
+        r = admin_session.delete(f"{API}/gallery/{TestGallery.photo_id}", timeout=10)
+        assert r.status_code == 200
+        pub = requests.get(f"{API}/gallery", timeout=10).json()
+        assert not any(p["id"] == TestGallery.photo_id for p in pub)
+
+
+# ------------------------ validate-ticket regression ------------------------
+class TestValidateEmpty:
+    def test_empty_code(self, admin_session):
+        r = admin_session.post(f"{API}/admin/validate-ticket",
+                               json={"ticket_code": ""}, timeout=10)
+        assert r.status_code == 400

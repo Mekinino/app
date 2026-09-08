@@ -1,0 +1,47 @@
+{
+  "summary": "Iteration 2 tests the three new features (Coupons, Gallery, QR scanner) + regression on ticket validation. Backend: 43/43 pytest cases green (added TestCoupons with 12 cases covering admin CRUD, public validate, wrong-code/wrong-type/duplicate-code rejection, wristband+lodging checkouts with coupon; TestGallery with 4 cases covering public listing, admin add/delete and RBAC; TestValidateEmpty regression). Frontend: admin login → Cupons tab creates UITEST coupon and it appears in list; Fotos tab adds a photo which appears on Home /Galeria (1 photo rendered on Home page); Validar Ingresso tab: Escanear QR toggles the qr-reader container open then closed without crashing, close-scanner-btn is present; manual invalid ticket returns 'Ingresso não encontrado' (404). DayUse coupon flow: opening the marked-open day, applying UITEST 25% coupon reduces wristband-total from R$80 to R$60 and shows coupon-applied pill; entering nonexistent coupon after removing does not apply (backend 400, no green pill). Coupon cleanup via Editar/Trash also works ('Cupom removido' toast confirmed).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/coupons/validate", "issue": "Public endpoint has no rate-limiting — a bot could enumerate coupon codes. Consider throttling."},
+      {"endpoint": "/api/gallery", "issue": "POST does not validate the URL is a real image or restrict to https:// (only stores string); a broken URL will render as broken <img> on Home."},
+      {"endpoint": "/api/coupons", "issue": "PUT accepts changing code to one already used by another coupon — no uniqueness check on update (only on create)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin Fotos", "issues": ["No preview/validation of the pasted image URL before it is added; broken images render blank in grid"]},
+      {"screen": "Admin Cupons list card", "issues": ["No confirmation dialog on trash-delete; a misclick permanently deletes the coupon"]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional) Enforce unique code on PUT /api/coupons/{id}.",
+    "(Optional) Add rate-limit / captcha on /api/coupons/validate.",
+    "(Optional) Add confirm() dialog on gallery + coupon delete buttons for safety.",
+    "(Optional) Validate gallery image URLs (HEAD request or Content-Type check) before saving."
+  ],
+  "critical_code_review_comments": [
+    "server.py grew to 799 lines — approaching the 700-line split threshold; consider splitting into routers/{coupons,gallery,payments,admin}.py.",
+    "_resolve_coupon correctly enforces active/applies_to/dates/max_uses and uses .strip().upper() for code normalization — good.",
+    "_create_checkout creates a new one-off Stripe Coupon per checkout for the discount — leaves orphaned coupons in Stripe test/live. Consider reusing or deleting after use.",
+    "coupon used_count is incremented only in _mark_paid, which is correct (only counts paid orders).",
+    "QrScanner.jsx cleanly stops the html5-qrcode reader on unmount; won't leak camera streams.",
+    "Gallery POST accepts any string URL — no schema validation beyond required 'url'."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (appended TestCoupons, TestGallery, TestValidateEmpty)"
+  ],
+  "success_rate": {"backend": "100% (43/43)", "frontend": "100% on tested flows (coupon CRUD, coupon apply on DayUse, invalid coupon rejection, gallery add + home render, QR toggle, manual invalid ticket)"},
+  "test_credentials": "Admin mekinino@gmail.com / Parque@2026 (from /app/memory/test_credentials.md).",
+  "seed_data_creation": "Tests created and self-cleaned coupon UITEST<ts> via UI. One UITEST gallery photo (fake unsplash URL) may remain in DB — safe to leave or delete via admin UI. Backend pytest suite still creates FUTURE_OPEN operating day (today+10) which persists.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "All new features verified end-to-end. Coupon flow selectors: coupon-input / apply-coupon-btn / coupon-applied / remove-coupon-btn. Admin coupon form: coupon-code / coupon-value / save-coupon-btn. Gallery admin: gallery-url / gallery-caption / add-gallery-btn. QR: scan-toggle-btn opens a qr-reader container (camera not available in sandbox so the actual scan callback is never fired, only the toggle is verified). Backend day marked open is date.today()+10 days; use this if you need an open day for wristband checkout in future iterations. pytest.ini enforces -n 2 --dist loadscope; keep cross-worker dependencies inside their own class or seed inside the test itself (see test_checkout_wristband_with_coupon which posts operating-days first).",
+  "rca of the issue": "No blocking issues found. Only minor hardening suggestions listed under backend_issues.minor and design_issues."
+}

@@ -5,6 +5,7 @@ import { Minus, Plus, Ticket, Clock, Info, Loader2 } from "lucide-react";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import MonthCalendar from "@/components/MonthCalendar";
+import CouponBox from "@/components/CouponBox";
 import api, { formatApiError } from "@/lib/api";
 import { BRL, prettyDate, isWeekend, ymd } from "@/lib/format";
 import { useAuth } from "@/context/AuthContext";
@@ -19,6 +20,7 @@ export default function DayUse() {
   const [adults, setAdults] = useState(2);
   const [children, setChildren] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [coupon, setCoupon] = useState({ code: null, discount: 0 });
 
   const loadMeta = useCallback(() => {
     const y = month.getFullYear(), m = month.getMonth();
@@ -39,7 +41,9 @@ export default function DayUse() {
 
   const weekendPrice = selected && (isWeekend(selected) || meta[selected]?.is_holiday);
   const adultPrice = weekendPrice ? s.price_weekend : s.price_weekday;
-  const total = (adultPrice || 0) * adults + (s.price_child || 0) * children;
+  const subtotal = (adultPrice || 0) * adults + (s.price_child || 0) * children;
+  const discount = Math.min(coupon.discount || 0, subtotal);
+  const total = Math.max(0, subtotal - discount);
 
   const buy = async () => {
     if (!user) { toast.info("Faça login para comprar."); navigate("/entrar"); return; }
@@ -48,7 +52,7 @@ export default function DayUse() {
     setLoading(true);
     try {
       const { data } = await api.post("/checkout/wristband", {
-        date: selected, adults, children, origin_url: window.location.origin,
+        date: selected, adults, children, coupon_code: coupon.code, origin_url: window.location.origin,
       });
       window.location.href = data.checkout_url;
     } catch (e) {
@@ -97,6 +101,12 @@ export default function DayUse() {
             <Counter label="Crianças" sub={`${BRL(s.price_child)} — apresentar documento`} value={children} set={setChildren} testid="children" />
 
             <div className="mt-auto pt-6">
+              {subtotal > 0 && <CouponBox appliesTo="wristband" subtotal={subtotal} applied={coupon} onApply={setCoupon} />}
+              {discount > 0 && (
+                <div className="flex items-center justify-between mb-2 text-sm">
+                  <span className="text-brand-navy/50">Subtotal</span><span className="text-brand-navy/60 line-through">{BRL(subtotal)}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between mb-4">
                 <span className="text-brand-navy/60 font-semibold">Total</span>
                 <span data-testid="wristband-total" className="font-display text-3xl font-extrabold text-brand-navy">{BRL(total)}</span>

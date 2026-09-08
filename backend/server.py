@@ -200,6 +200,7 @@ class WristbandCheckoutInput(BaseModel):
     date: str
     adults: int = Field(0, ge=0)
     children: int = Field(0, ge=0)
+    coupon_code: Optional[str] = None
     origin_url: str
 
 
@@ -208,7 +209,31 @@ class LodgingCheckoutInput(BaseModel):
     check_in: str
     check_out: str
     guests: int = Field(1, ge=1)
+    coupon_code: Optional[str] = None
     origin_url: str
+
+
+class CouponInput(BaseModel):
+    code: str
+    kind: Literal["percent", "fixed"] = "percent"
+    value: float = Field(gt=0)
+    applies_to: Literal["wristband", "lodging", "both"] = "both"
+    active: bool = True
+    valid_from: Optional[str] = None
+    valid_to: Optional[str] = None
+    max_uses: int = 0
+    description: Optional[str] = None
+
+
+class CouponValidateInput(BaseModel):
+    code: str
+    applies_to: Literal["wristband", "lodging"]
+    subtotal: float
+
+
+class GalleryInput(BaseModel):
+    url: str
+    caption: Optional[str] = ""
 
 
 # ---------------------------------------------------------------------------
@@ -461,16 +486,104 @@ async def lodging_availability(lid: str, check_in: str, check_out: str):
 
 
 # ---------------------------------------------------------------------------
+# Coupons
+# ---------------------------------------------------------------------------
+async def _resolve_coupon(code, applies_to, subtotal):
+    """Returns (discount_value, coupon_doc). Raises HTTPException if invalid."""
+    if not code:
+        return 0.0, None
+    c = await db.coupons.find_one({"code": code.strip().upper()}, {"_id": 0})
+    if not c or not c.get("active"):
+        raise HTTPException(400, "Cupom inválido")
+    if c["applies_to"] not in (applies_to, "both"):
+        raise HTTPException(400, "Cupom não válido para este tipo de compra")
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if c.get("valid_from") and today < c["valid_from"]:
+        raise HTTPException(400, "Cupom ainda não está válido")
+    if c.get("valid_to") and today > c["valid_to"]:
+        raise HTTPException(400, "Cupom expirado")
+    if c.get("max_uses") and c.get("used_count", 0) >= c["max_uses"]:
+        raise HTTPException(400, "Cupom esgotado")
+    discount = subtotal * c["value"] / 100 if c["kind"] == "percent" else c["value"]
+    discount = min(discount, subtotal)
+    return round(discount, 2), c
+
+
+@api.post("/coupons/validate")
+async def coupon_validate(inp: CouponValidateInput):
+    discount, c = await _resolve_coupon(inp.code, inp.applies_to, inp.subtotal)
+    return {"valid": True, "discount": discount, "total": round(inp.subtotal - discount, 2),
+            "code": c["code"], "description": c.get("description")}
+
+
+@api.get("/coupons")
+async def list_coupons(user=Depends(require_admin)):
+    return await db.coupons.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+
+
+@api.post("/coupons")
+async def create_coupon(inp: CouponInput, user=Depends(require_admin)):
+    code = inp.code.strip().upper()
+    if await db.coupons.find_one({"code": code}):
+        raise HTTPException(400, "Já existe um cupom com esse código")
+    doc = inp.model_dump()
+    doc["code"] = code
+    doc.update({"id": new_id("coup"), "used_count": 0, "created_at": now_utc().isoformat()})
+    await db.coupons.insert_one(doc)
+    return {k: v for k, v in doc.items() if k != "_id"}
+
+
+@api.put("/coupons/{cid}")
+async def update_coupon(cid: str, inp: CouponInput, user=Depends(require_admin)):
+    patch = inp.model_dump()
+    patch["code"] = inp.code.strip().upper()
+    await db.coupons.update_one({"id": cid}, {"$set": patch})
+    return await db.coupons.find_one({"id": cid}, {"_id": 0})
+
+
+@api.delete("/coupons/{cid}")
+async def delete_coupon(cid: str, user=Depends(require_admin)):
+    await db.coupons.delete_one({"id": cid})
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Gallery (park photos)
+# ---------------------------------------------------------------------------
+@api.get("/gallery")
+async def list_gallery():
+    return await db.gallery.find({}, {"_id": 0}).sort("created_at", 1).to_list(200)
+
+
+@api.post("/gallery")
+async def add_gallery(inp: GalleryInput, user=Depends(require_admin)):
+    doc = inp.model_dump()
+    doc.update({"id": new_id("photo"), "created_at": now_utc().isoformat()})
+    await db.gallery.insert_one(doc)
+    return {k: v for k, v in doc.items() if k != "_id"}
+
+
+@api.delete("/gallery/{gid}")
+async def delete_gallery(gid: str, user=Depends(require_admin)):
+    await db.gallery.delete_one({"id": gid})
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
 # Payments — Stripe checkout (BRL, DIY tax)
 # ---------------------------------------------------------------------------
-async def _create_checkout(line_items, metadata, amount, origin_url):
-    session = stripe.checkout.Session.create(
+async def _create_checkout(line_items, metadata, amount, origin_url, discount=0.0):
+    kwargs = dict(
         line_items=line_items,
         mode="payment",
         success_url=f"{origin_url}/pagamento/sucesso?session_id={{CHECKOUT_SESSION_ID}}",
         cancel_url=f"{origin_url}/pagamento/cancelado",
         metadata=metadata,
     )
+    if discount and discount > 0:
+        coupon = stripe.Coupon.create(amount_off=int(round(discount * 100)), currency="brl", duration="once")
+        kwargs["discounts"] = [{"coupon": coupon.id}]
+    session = stripe.checkout.Session.create(**kwargs)
     await db.payment_transactions.insert_one({
         "session_id": session.id, "amount": amount, "currency": "brl",
         "metadata": metadata, "status": "initiated", "payment_status": "pending",
@@ -489,7 +602,9 @@ async def checkout_wristband(inp: WristbandCheckoutInput, request: Request):
     settings = await db.settings.find_one({"id": "site"}, {"_id": 0})
     adult_price = settings["price_weekend"] if (info["is_weekend"] or info["is_holiday"]) else settings["price_weekday"]
     child_price = settings["price_child"]
-    total = adult_price * inp.adults + child_price * inp.children
+    subtotal = adult_price * inp.adults + child_price * inp.children
+    discount, coupon = await _resolve_coupon(inp.coupon_code, "wristband", subtotal)
+    total = round(subtotal - discount, 2)
 
     order_id = new_id("order")
     line_items = []
@@ -503,13 +618,15 @@ async def checkout_wristband(inp: WristbandCheckoutInput, request: Request):
             "product_data": {"name": f"Pulseira Infantil - {inp.date}"},
             "unit_amount": int(round(child_price * 100))}, "quantity": inp.children})
 
-    metadata = {"type": "wristband", "order_id": order_id, "user_id": user["id"]}
-    session = await _create_checkout(line_items, metadata, total, inp.origin_url)
+    metadata = {"type": "wristband", "order_id": order_id, "user_id": user["id"],
+                "coupon": coupon["code"] if coupon else ""}
+    session = await _create_checkout(line_items, metadata, total, inp.origin_url, discount=discount)
 
     await db.wristband_orders.insert_one({
         "id": order_id, "user_id": user["id"], "user_email": user["email"],
         "user_name": user["name"], "date": inp.date, "adults": inp.adults,
         "children": inp.children, "adult_price": adult_price, "child_price": child_price,
+        "subtotal": subtotal, "discount": discount, "coupon_code": coupon["code"] if coupon else None,
         "total": total, "status": "pending", "session_id": session.id,
         "ticket_code": new_id("TKT").upper(), "checked_in": False,
         "created_at": now_utc().isoformat()})
@@ -532,19 +649,23 @@ async def checkout_lodging(inp: LodgingCheckoutInput, request: Request):
         "check_in": {"$lt": inp.check_out}, "check_out": {"$gt": inp.check_in}})
     if avail >= lodg.get("quantity", 1):
         raise HTTPException(400, "Sem disponibilidade para as datas selecionadas")
-    total = lodg["price_per_night"] * nights
+    subtotal = lodg["price_per_night"] * nights
+    discount, coupon = await _resolve_coupon(inp.coupon_code, "lodging", subtotal)
+    total = round(subtotal - discount, 2)
     booking_id = new_id("book")
     line_items = [{"price_data": {"currency": "brl",
         "product_data": {"name": f"{lodg['name']} — {nights} diária(s) ({inp.check_in} a {inp.check_out})"},
         "unit_amount": int(round(lodg["price_per_night"] * 100))}, "quantity": nights}]
-    metadata = {"type": "lodging", "booking_id": booking_id, "user_id": user["id"]}
-    session = await _create_checkout(line_items, metadata, total, inp.origin_url)
+    metadata = {"type": "lodging", "booking_id": booking_id, "user_id": user["id"],
+                "coupon": coupon["code"] if coupon else ""}
+    session = await _create_checkout(line_items, metadata, total, inp.origin_url, discount=discount)
 
     await db.bookings.insert_one({
         "id": booking_id, "user_id": user["id"], "user_email": user["email"],
         "user_name": user["name"], "lodging_id": inp.lodging_id, "lodging_name": lodg["name"],
         "check_in": inp.check_in, "check_out": inp.check_out, "nights": nights,
-        "guests": inp.guests, "total": total, "status": "pending",
+        "guests": inp.guests, "subtotal": subtotal, "discount": discount,
+        "coupon_code": coupon["code"] if coupon else None, "total": total, "status": "pending",
         "session_id": session.id, "created_at": now_utc().isoformat()})
     return {"checkout_url": session.url, "session_id": session.id}
 
@@ -558,6 +679,9 @@ async def _mark_paid(session_id: str):
         {"$set": {"status": "completed", "payment_status": "paid", "updated_at": now_utc().isoformat()}})
     await db.wristband_orders.update_one({"session_id": session_id}, {"$set": {"status": "paid"}})
     await db.bookings.update_one({"session_id": session_id}, {"$set": {"status": "paid"}})
+    code = (tx.get("metadata") or {}).get("coupon")
+    if code:
+        await db.coupons.update_one({"code": code}, {"$inc": {"used_count": 1}})
 
 
 @api.get("/payments/status/{session_id}")

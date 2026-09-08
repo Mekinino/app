@@ -16,8 +16,12 @@ const attractions = [
 
 export default function Home() {
   const [s, setS] = useState({});
+  const [gallery, setGallery] = useState([]);
   const navigate = useNavigate();
-  useEffect(() => { api.get("/settings").then(({ data }) => setS(data)).catch(() => {}); }, []);
+  useEffect(() => {
+    api.get("/settings").then(({ data }) => setS(data)).catch(() => {});
+    api.get("/gallery").then(({ data }) => setGallery(data)).catch(() => {});
+  }, []);
 
   return (
     <div className="min-h-screen bg-brand-sand">
@@ -98,6 +102,22 @@ export default function Home() {
           ))}
         </div>
       </section>
+
+      {/* GALLERY */}
+      {gallery.length > 0 && (
+        <section id="galeria" className="max-w-7xl mx-auto px-6 py-10">
+          <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-brand-navy tracking-tight">Galeria de fotos</h2>
+          <p className="text-brand-navy/60 mt-2 mb-8">Momentos reais no Parque Aquático Ribeiro dos Oliveiras.</p>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+            {gallery.map((g) => (
+              <div key={g.id} data-testid={`gallery-photo-${g.id}`} className="relative group rounded-2xl overflow-hidden aspect-[4/3]">
+                <img src={g.url} alt={g.caption || "Foto do parque"} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700" />
+                {g.caption && <p className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-brand-navy/90 to-transparent text-white text-sm font-semibold p-3">{g.caption}</p>}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* CTA */}
       <section className="max-w-7xl mx-auto px-6 py-14">

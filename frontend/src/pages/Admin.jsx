@@ -2,11 +2,12 @@ import React, { useEffect, useState, useCallback } from "react";
 import { toast } from "sonner";
 import {
   CalendarDays, Ticket, BedDouble, Users, ScanLine, Settings2, BarChart3,
-  Plus, Trash2, Save, CheckCircle2, XCircle, Loader2, ArrowLeft,
+  Plus, Trash2, Save, CheckCircle2, XCircle, Loader2, ArrowLeft, Tag, Image as ImageIcon, Camera,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Logo } from "@/components/Logo";
 import MonthCalendar from "@/components/MonthCalendar";
+import QrScanner from "@/components/QrScanner";
 import api, { formatApiError } from "@/lib/api";
 import { BRL, prettyDate, ymd } from "@/lib/format";
 import { useAuth } from "@/context/AuthContext";
@@ -18,6 +19,8 @@ const TABS = [
   { id: "bookings", label: "Reservas", icon: BedDouble },
   { id: "validate", label: "Validar Ingresso", icon: ScanLine },
   { id: "lodging", label: "Hospedagem", icon: BedDouble },
+  { id: "coupons", label: "Cupons", icon: Tag, adminOnly: true },
+  { id: "gallery", label: "Fotos", icon: ImageIcon, adminOnly: true },
   { id: "customers", label: "Clientes", icon: Users, adminOnly: true },
   { id: "settings", label: "Configurações", icon: Settings2, adminOnly: true },
 ];
@@ -146,11 +149,13 @@ function Validate() {
   const [code, setCode] = useState("");
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
-  const check = async () => {
-    if (!code.trim()) return;
-    setLoading(true); setResult(null);
+  const [scanning, setScanning] = useState(false);
+  const check = async (val) => {
+    const c = (val ?? code).trim();
+    if (!c) return;
+    setCode(c); setLoading(true); setResult(null);
     try {
-      const { data } = await api.post("/admin/validate-ticket", { ticket_code: code });
+      const { data } = await api.post("/admin/validate-ticket", { ticket_code: c });
       setResult(data);
     } catch (e) { setResult({ valid: false, reason: formatApiError(e.response?.data?.detail) }); }
     setLoading(false);
@@ -161,8 +166,12 @@ function Validate() {
         <h3 className="font-display font-bold text-xl text-brand-navy mb-4">Validar ingresso na entrada</h3>
         <div className="flex gap-2">
           <input data-testid="validate-input" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Digite o código (TKT_...)" className="flex-1 rounded-xl border border-input px-4 py-3 uppercase" />
-          <button data-testid="validate-btn" onClick={check} disabled={loading} className="rounded-xl bg-brand-navy text-white font-bold px-6 flex items-center gap-2">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4" />} Validar</button>
+          <button data-testid="validate-btn" onClick={() => check()} disabled={loading} className="rounded-xl bg-brand-navy text-white font-bold px-6 flex items-center gap-2">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4" />} Validar</button>
         </div>
+        <button data-testid="scan-toggle-btn" onClick={() => setScanning((s) => !s)} className="mt-3 inline-flex items-center gap-2 rounded-full bg-brand-cyan text-white font-bold px-5 py-2.5 hover:bg-brand-ocean transition-colors">
+          <Camera className="h-4 w-4" /> {scanning ? "Cancelar leitura" : "Escanear QR com a câmera"}
+        </button>
+        {scanning && <QrScanner onScan={(txt) => { setScanning(false); check(txt); }} onClose={() => setScanning(false)} />}
         {result && (
           <div data-testid="validate-result" className={`mt-5 rounded-2xl p-5 ${result.valid ? "bg-emerald-50 border border-emerald-200" : "bg-rose-50 border border-rose-200"}`}>
             {result.valid ? (
@@ -176,6 +185,118 @@ function Validate() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ---------------- Coupons ---------------- */
+const emptyCoupon = { code: "", kind: "percent", value: 10, applies_to: "both", active: true, valid_from: "", valid_to: "", max_uses: 0, description: "" };
+function Coupons() {
+  const [rows, setRows] = useState([]);
+  const [form, setForm] = useState(null);
+  const load = () => api.get("/coupons").then(({ data }) => setRows(data));
+  useEffect(() => { load(); }, []);
+  const save = async () => {
+    try {
+      const payload = { ...form, value: +form.value, max_uses: +form.max_uses,
+        valid_from: form.valid_from || null, valid_to: form.valid_to || null };
+      if (form.id) await api.put(`/coupons/${form.id}`, payload);
+      else await api.post("/coupons", payload);
+      toast.success("Cupom salvo"); setForm(null); load();
+    } catch (e) { toast.error(formatApiError(e.response?.data?.detail)); }
+  };
+  const del = async (id) => { await api.delete(`/coupons/${id}`); toast.success("Cupom removido"); load(); };
+  const label = { wristband: "Day Use", lodging: "Hospedagem", both: "Ambos" };
+
+  return (
+    <div>
+      <button data-testid="new-coupon-btn" onClick={() => setForm({ ...emptyCoupon })} className="mb-5 inline-flex items-center gap-2 rounded-full bg-brand-navy text-white font-bold px-5 py-2.5"><Plus className="h-4 w-4" /> Novo cupom</button>
+      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {rows.map((c) => (
+          <div key={c.id} className="bg-white rounded-2xl border border-amber-100 p-5 shadow-sm">
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="font-display font-bold text-brand-navy text-lg">{c.code}</p>
+                <p className="text-sm text-brand-navy/60">{c.kind === "percent" ? `${c.value}% off` : BRL(c.value) + " off"} · {label[c.applies_to]}</p>
+              </div>
+              <span className={`text-xs font-bold px-2 py-1 rounded-full ${c.active ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{c.active ? "Ativo" : "Inativo"}</span>
+            </div>
+            <p className="text-xs text-brand-navy/50 mt-2">Usos: {c.used_count || 0}{c.max_uses ? ` / ${c.max_uses}` : ""}{c.valid_to ? ` · até ${prettyDate(c.valid_to)}` : ""}</p>
+            <div className="flex gap-2 mt-4">
+              <button onClick={() => setForm({ ...c, valid_from: c.valid_from || "", valid_to: c.valid_to || "", description: c.description || "" })} className="flex-1 rounded-lg bg-brand-sand text-brand-navy font-semibold py-2 text-sm">Editar</button>
+              <button onClick={() => del(c.id)} className="rounded-lg bg-rose-50 text-rose-500 px-3"><Trash2 className="h-4 w-4" /></button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {rows.length === 0 && <p className="text-brand-navy/50">Nenhum cupom criado ainda.</p>}
+
+      {form && (
+        <div className="fixed inset-0 z-[100] bg-brand-navy/60 flex items-center justify-center p-4" onClick={() => setForm(null)}>
+          <div className="bg-white rounded-3xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-display font-bold text-xl text-brand-navy mb-4">{form.id ? "Editar" : "Novo"} cupom</h3>
+            <div className="space-y-3">
+              <input data-testid="coupon-code" placeholder="CÓDIGO (ex: VERAO2026)" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} className="w-full rounded-xl border border-input px-4 py-2.5 uppercase font-mono" />
+              <div className="grid grid-cols-2 gap-3">
+                <label className="text-xs font-semibold text-brand-navy/60">Tipo
+                  <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })} className="mt-1 w-full rounded-xl border border-input px-3 py-2.5"><option value="percent">Percentual (%)</option><option value="fixed">Valor fixo (R$)</option></select>
+                </label>
+                <label className="text-xs font-semibold text-brand-navy/60">Valor
+                  <input data-testid="coupon-value" type="number" value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} className="mt-1 w-full rounded-xl border border-input px-3 py-2.5" />
+                </label>
+              </div>
+              <label className="text-xs font-semibold text-brand-navy/60 block">Aplica-se a
+                <select value={form.applies_to} onChange={(e) => setForm({ ...form, applies_to: e.target.value })} className="mt-1 w-full rounded-xl border border-input px-3 py-2.5"><option value="both">Day Use e Hospedagem</option><option value="wristband">Somente Day Use</option><option value="lodging">Somente Hospedagem</option></select>
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="text-xs font-semibold text-brand-navy/60">Válido de<input type="date" value={form.valid_from} onChange={(e) => setForm({ ...form, valid_from: e.target.value })} className="mt-1 w-full rounded-xl border border-input px-3 py-2.5" /></label>
+                <label className="text-xs font-semibold text-brand-navy/60">Válido até<input type="date" value={form.valid_to} onChange={(e) => setForm({ ...form, valid_to: e.target.value })} className="mt-1 w-full rounded-xl border border-input px-3 py-2.5" /></label>
+              </div>
+              <label className="text-xs font-semibold text-brand-navy/60 block">Limite de usos (0 = ilimitado)<input type="number" value={form.max_uses} onChange={(e) => setForm({ ...form, max_uses: e.target.value })} className="mt-1 w-full rounded-xl border border-input px-3 py-2.5" /></label>
+              <input placeholder="Descrição (opcional)" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="w-full rounded-xl border border-input px-4 py-2.5" />
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Ativo</label>
+            </div>
+            <button data-testid="save-coupon-btn" onClick={save} className="mt-5 w-full rounded-full bg-brand-navy text-white font-bold py-3 flex items-center justify-center gap-2"><Save className="h-4 w-4" /> Salvar cupom</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Gallery ---------------- */
+function GalleryAdmin() {
+  const [rows, setRows] = useState([]);
+  const [url, setUrl] = useState("");
+  const [caption, setCaption] = useState("");
+  const load = () => api.get("/gallery").then(({ data }) => setRows(data));
+  useEffect(() => { load(); }, []);
+  const add = async () => {
+    if (!url.trim()) { toast.error("Informe a URL da foto"); return; }
+    try { await api.post("/gallery", { url: url.trim(), caption }); setUrl(""); setCaption(""); toast.success("Foto adicionada"); load(); }
+    catch (e) { toast.error(formatApiError(e.response?.data?.detail)); }
+  };
+  const del = async (id) => { await api.delete(`/gallery/${id}`); toast.success("Foto removida"); load(); };
+  return (
+    <div>
+      <div className="bg-white rounded-3xl p-6 shadow-sm border border-amber-100 mb-6 max-w-2xl">
+        <h3 className="font-display font-bold text-lg text-brand-navy mb-3">Adicionar foto do parque</h3>
+        <div className="flex flex-col sm:flex-row gap-3">
+          <input data-testid="gallery-url" placeholder="URL da imagem (https://...)" value={url} onChange={(e) => setUrl(e.target.value)} className="flex-1 rounded-xl border border-input px-4 py-2.5" />
+          <input data-testid="gallery-caption" placeholder="Legenda (opcional)" value={caption} onChange={(e) => setCaption(e.target.value)} className="flex-1 rounded-xl border border-input px-4 py-2.5" />
+          <button data-testid="add-gallery-btn" onClick={add} className="rounded-full bg-brand-navy text-white font-bold px-6 py-2.5 flex items-center gap-2"><Plus className="h-4 w-4" /> Adicionar</button>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {rows.map((g) => (
+          <div key={g.id} className="relative group rounded-2xl overflow-hidden border border-amber-100">
+            <img src={g.url} alt={g.caption} className="w-full h-40 object-cover" />
+            {g.caption && <p className="absolute bottom-0 inset-x-0 bg-brand-navy/70 text-white text-xs p-2">{g.caption}</p>}
+            <button onClick={() => del(g.id)} className="absolute top-2 right-2 bg-white/90 text-rose-500 rounded-full p-1.5 opacity-0 group-hover:opacity-100 transition-opacity"><Trash2 className="h-4 w-4" /></button>
+          </div>
+        ))}
+      </div>
+      {rows.length === 0 && <p className="text-brand-navy/50">Nenhuma foto adicionada. As fotos aparecem na página inicial.</p>}
     </div>
   );
 }
@@ -344,6 +465,8 @@ export default function Admin() {
         {tab === "bookings" && <Bookings />}
         {tab === "validate" && <Validate />}
         {tab === "lodging" && <LodgingAdmin />}
+        {tab === "coupons" && <Coupons />}
+        {tab === "gallery" && <GalleryAdmin />}
         {tab === "customers" && <Customers />}
         {tab === "settings" && <SettingsAdmin />}
       </div>

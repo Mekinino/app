@@ -7,6 +7,7 @@ import Footer from "@/components/Footer";
 import api, { formatApiError } from "@/lib/api";
 import { BRL, ymd, prettyDate } from "@/lib/format";
 import { useAuth } from "@/context/AuthContext";
+import CouponBox from "@/components/CouponBox";
 
 function Gallery({ images, name }) {
   const [i, setI] = useState(0);
@@ -32,10 +33,13 @@ function BookingModal({ lodging, onClose }) {
   const [guests, setGuests] = useState(2);
   const [loading, setLoading] = useState(false);
   const [avail, setAvail] = useState(null);
+  const [coupon, setCoupon] = useState({ code: null, discount: 0 });
   const today = ymd(new Date());
 
   const nights = checkIn && checkOut ? Math.max(0, (new Date(checkOut) - new Date(checkIn)) / 864e5) : 0;
-  const total = nights * lodging.price_per_night;
+  const subtotal = nights * lodging.price_per_night;
+  const discount = Math.min(coupon.discount || 0, subtotal);
+  const total = Math.max(0, subtotal - discount);
 
   useEffect(() => {
     if (checkIn && checkOut && nights > 0) {
@@ -50,7 +54,7 @@ function BookingModal({ lodging, onClose }) {
     setLoading(true);
     try {
       const { data } = await api.post("/checkout/lodging", {
-        lodging_id: lodging.id, check_in: checkIn, check_out: checkOut, guests, origin_url: window.location.origin,
+        lodging_id: lodging.id, check_in: checkIn, check_out: checkOut, guests, coupon_code: coupon.code, origin_url: window.location.origin,
       });
       window.location.href = data.checkout_url;
     } catch (e) { toast.error(formatApiError(e.response?.data?.detail)); setLoading(false); }
@@ -80,8 +84,10 @@ function BookingModal({ lodging, onClose }) {
 
         {avail && !avail.available && <p className="mt-3 text-sm text-rose-600 font-semibold">Sem disponibilidade nessas datas.</p>}
 
+        {nights > 0 && <div className="mt-4"><CouponBox appliesTo="lodging" subtotal={subtotal} applied={coupon} onApply={setCoupon} /></div>}
+
         <div className="mt-5 flex items-center justify-between border-t border-amber-100 pt-4">
-          <span className="text-brand-navy/60">{nights} diária(s)</span>
+          <span className="text-brand-navy/60">{nights} diária(s){discount > 0 ? ` · -${BRL(discount)}` : ""}</span>
           <span data-testid="booking-total" className="font-display text-2xl font-extrabold text-brand-navy">{BRL(total)}</span>
         </div>
         <button data-testid="confirm-booking-btn" onClick={reserve} disabled={loading || nights <= 0 || (avail && !avail.available)}
