@@ -33,7 +33,7 @@ export default function MonthCalendar({ month, onMonthChange, meta = {}, selecte
       <div className="grid grid-cols-7 gap-1.5 text-center">
         {WD.map((w) => <div key={w} className="text-xs font-bold text-brand-navy/50 py-1">{w}</div>)}
         {cells.map((d, i) => {
-          if (!d) return <div key={i} />;
+          if (!d) return <div key={`empty-${year}-${m}-${i}`} />;
           const ds = `${year}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
           const info = meta[ds];
           const isOpen = info?.is_open;
@@ -50,7 +50,7 @@ export default function MonthCalendar({ month, onMonthChange, meta = {}, selecte
           else if (isWknd) cls = "bg-amber-50 text-brand-navy border-amber-100";
 
           return (
-            <button key={i} disabled={disabled} data-testid={`day-${ds}`}
+            <button key={ds} disabled={disabled} data-testid={`day-${ds}`}
               onClick={() => onSelectDay && onSelectDay(ds, info)}
               className={`relative aspect-square rounded-xl border text-sm font-semibold transition-all
                 ${cls} ${isSel ? "ring-2 ring-brand-cyan ring-offset-1 scale-105" : ""}

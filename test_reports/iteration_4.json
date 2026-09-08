@@ -1,0 +1,24 @@
+{
+  "summary": "Iteration 4 (pure code-quality refactor regression). Re-ran full pytest suite (backend_test.py, credentials now loaded from backend/.env via load_dotenv) — 47/47 PASSED in 7.7s. Frontend smoke: admin login (mekinino@gmail.com/Parque@2026) → /admin loads with all 10 tabs (admin-tab-report/calendar/orders/bookings/validate/lodging/coupons/gallery/customers/settings). MonthCalendar renders (1 instance) with 30 clickable day cells using new stable date-string keys (data-testid=day-YYYY-MM-DD). Booking modal on Hospedagem: check_in=today+15, check_out=today+17 → 2 diária(s), booking-total=R$ 760,00 (2 × R$380/night) confirming MS_PER_DAY constant math is correct. Logout via header succeeded without errors (AuthContext logout catch path exercised, no console errors). Home page loaded with attractions grid and no React key warnings/pageerrors in console (only expected pre-login 401s from /auth/me). Defaults confirmed on Home: prices 40/50/30, park name 'Parque Aquático Ribeiro dos Oliveiras'. No settings were mutated, so nothing to restore.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_iter4.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Refactor is clean: MS_PER_MINUTE (format.js) and MS_PER_DAY (Hospedagem.jsx) are correctly defined and used; MonthCalendar day cells now keyed by ds (YYYY-MM-DD) which is stable across re-renders.",
+    "AuthContext.logout now logs errors via console.error in catch — good, but consider a user-visible toast on unexpected server failure (currently the UI silently proceeds to setUser(false) which is acceptable UX for a logout).",
+    "server.py remains 981 lines — carry-over from iter 3, split into routers still recommended (not blocking).",
+    "Empty attractions can still be created via admin add-attraction-btn and are persisted (no .filter on save) — carry-over from iter 3, cosmetic only."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (47/47)", "frontend": "100% on tested flows (login, admin tabs, MonthCalendar keys+clickable, booking modal MS_PER_DAY math, logout, no React key warnings)"},
+  "test_credentials": "Admin mekinino@gmail.com / Parque@2026 (loaded from backend/.env via load_dotenv in backend_test.py).",
+  "seed_data_creation": "None new. FUTURE_OPEN/FUTURE_CLOSED operating days already persisted by prior iterations remain.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Refactor iteration passed cleanly. Selectors verified: [data-testid=month-calendar], [data-testid^=day-YYYY-MM-DD], [data-testid=checkin-input], [data-testid=checkout-input], [data-testid=booking-total], [data-testid=confirm-booking-btn], [data-testid^=book-btn-<id>], [data-testid=admin-tab-*]. Booking math: nights = (checkOut-checkIn)/MS_PER_DAY confirmed correct. No React key warnings emitted after MonthCalendar day key change to ds.",
+  "rca of the issue": "N/A — pure refactor, no regression detected."
+}

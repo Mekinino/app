@@ -87,7 +87,7 @@ export default function Home() {
         <p className="text-brand-navy/60 mt-2 mb-8">{s.attractions_subtitle}</p>
         <div className="grid md:grid-cols-4 gap-4 auto-rows-[200px]">
           {attractions.map((a, i) => (
-            <div key={i} className={`relative rounded-3xl overflow-hidden group ${spans[i % spans.length]}`}>
+            <div key={`${a.title}-${a.image}`} className={`relative rounded-3xl overflow-hidden group ${spans[i % spans.length]}`}>
               <img src={a.image} alt={a.title} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700" />
               <div className="absolute inset-0 bg-gradient-to-t from-brand-navy/90 via-brand-navy/20 to-transparent" />
               <div className="absolute bottom-0 p-5">

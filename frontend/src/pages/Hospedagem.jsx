@@ -9,6 +9,8 @@ import { BRL, ymd, prettyDate } from "@/lib/format";
 import { useAuth } from "@/context/AuthContext";
 import CouponBox from "@/components/CouponBox";
 
+const MS_PER_DAY = 86400000;
+
 function Gallery({ images, name }) {
   const [i, setI] = useState(0);
   const imgs = images?.length ? images : ["https://images.unsplash.com/photo-1566665797739-1674de7a421a?crop=entropy&cs=srgb&fm=jpg&q=85"];
@@ -36,7 +38,7 @@ function BookingModal({ lodging, onClose }) {
   const [coupon, setCoupon] = useState({ code: null, discount: 0 });
   const today = ymd(new Date());
 
-  const nights = checkIn && checkOut ? Math.max(0, (new Date(checkOut) - new Date(checkIn)) / 864e5) : 0;
+  const nights = checkIn && checkOut ? Math.max(0, (new Date(checkOut) - new Date(checkIn)) / MS_PER_DAY) : 0;
   const subtotal = nights * lodging.price_per_night;
   const discount = Math.min(coupon.discount || 0, subtotal);
   const total = Math.max(0, subtotal - discount);

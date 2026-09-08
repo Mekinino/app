@@ -1,16 +1,21 @@
 """End-to-end backend tests for Parque Aquático Ribeiro dos Oliveiras."""
 import os
 import time
+from pathlib import Path
 from datetime import date, timedelta
 
 import pytest
 import requests
+from dotenv import load_dotenv
+
+# Load credentials from the backend .env (never hardcode secrets in source).
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://parque-oliveiras.preview.emergentagent.com").rstrip("/")
 API = f"{BASE_URL}/api"
 
-ADMIN_EMAIL = "mekinino@gmail.com"
-ADMIN_PASSWORD = "Parque@2026"
+ADMIN_EMAIL = os.environ["ADMIN_EMAIL"]
+ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 
 
 # ------------------------ fixtures ------------------------
