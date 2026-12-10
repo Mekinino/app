@@ -12,7 +12,10 @@ from pydantic import BaseModel, Field, EmailStr
 from typing import List, Optional, Literal
 from datetime import datetime, timezone, timedelta
 import uuid
+import asyncio
 import logging
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 import bcrypt
 import jwt
 import stripe
@@ -31,7 +34,23 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 stripe.api_key = os.environ.get("STRIPE_SECRET_KEY") or "sk_test_emergent"
-STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+STRIPE_WEBHOOK_SECRET = os.environ["STRIPE_WEBHOOK_SECRET"]
+PARK_TZ = ZoneInfo("America/Sao_Paulo")
+PENDING_HOLD_MINUTES = 31
+STRIPE_MIN_BRL = 0.50
+LOGIN_MAX_FAILS = 5
+LOGIN_LOCK_MINUTES = 15
+_login_fails: dict = {}
+_lodging_lock = asyncio.Lock()
+
+
+def park_today() -> str:
+    return datetime.now(PARK_TZ).strftime("%Y-%m-%d")
+
+
+def require_json(request: Request):
+    if not request.headers.get("content-type", "").startswith("application/json"):
+        raise HTTPException(415, "Conteúdo deve ser JSON")
 
 JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALGORITHM = "HS256"
@@ -74,7 +93,7 @@ def create_access_token(user_id: str, email: str) -> str:
 
 def set_auth_cookie(response: Response, token: str):
     response.set_cookie(key="access_token", value=token, httponly=True,
-                        secure=True, samesite="none", max_age=604800, path="/")
+                        secure=True, samesite="lax", max_age=604800, path="/")
 
 
 async def get_user_by_id(user_id: str):
@@ -432,8 +451,8 @@ async def seed():
     if not await db.settings.find_one({"id": "site"}):
         await db.settings.insert_one(dict(DEFAULT_SETTINGS))
 
-    admin_email = os.environ.get("ADMIN_EMAIL", "admin@example.com").lower()
-    admin_pw = os.environ.get("ADMIN_PASSWORD", "admin123")
+    admin_email = os.environ["ADMIN_EMAIL"].lower()
+    admin_pw = os.environ["ADMIN_PASSWORD"]
     existing = await db.users.find_one({"email": admin_email})
     if existing is None:
         await db.users.insert_one({
@@ -512,9 +531,14 @@ async def register(inp: RegisterInput, response: Response):
 @api.post("/auth/login")
 async def login(inp: LoginInput, response: Response):
     email = inp.email.lower()
+    fails = [t for t in _login_fails.get(email, []) if t > now_utc() - timedelta(minutes=LOGIN_LOCK_MINUTES)]
+    if len(fails) >= LOGIN_MAX_FAILS:
+        raise HTTPException(429, f"Muitas tentativas. Tente novamente em {LOGIN_LOCK_MINUTES} minutos.")
     user = await db.users.find_one({"email": email})
     if not user or not user.get("password_hash") or not verify_password(inp.password, user["password_hash"]):
+        _login_fails[email] = fails + [now_utc()]
         raise HTTPException(status_code=401, detail="E-mail ou senha inválidos")
+    _login_fails.pop(email, None)
     set_auth_cookie(response, create_access_token(user["id"], email))
     return public_user(user)
 
@@ -547,7 +571,7 @@ async def google_session(request: Request, response: Response):
         "user_id": user["id"], "session_token": session_token,
         "expires_at": (now_utc() + timedelta(days=7)).isoformat(), "created_at": now_utc().isoformat()})
     response.set_cookie(key="session_token", value=session_token, httponly=True,
-                        secure=True, samesite="none", max_age=604800, path="/")
+                        secure=True, samesite="lax", max_age=604800, path="/")
     return public_user(user)
 
 
@@ -582,6 +606,7 @@ async def get_settings():
 
 @api.put("/settings")
 async def update_settings(request: Request, user=Depends(require_admin)):
+    require_json(request)
     body = await request.json()
     patch = {k: v for k, v in body.items() if k != "id" and v is not None}
     await db.settings.update_one({"id": "site"}, {"$set": patch}, upsert=True)
@@ -645,14 +670,18 @@ async def delete_lodging(lid: str, user=Depends(require_admin)):
     return {"ok": True}
 
 
+def _overlap_filter(lid, check_in, check_out):
+    hold_since = (now_utc() - timedelta(minutes=PENDING_HOLD_MINUTES)).isoformat()
+    return {"lodging_id": lid, "check_in": {"$lt": check_out}, "check_out": {"$gt": check_in},
+            "$or": [{"status": "paid"}, {"status": "pending", "created_at": {"$gte": hold_since}}]}
+
+
 @api.get("/lodging/{lid}/availability")
 async def lodging_availability(lid: str, check_in: str, check_out: str):
     lodg = await db.lodging.find_one({"id": lid}, {"_id": 0})
     if not lodg:
         raise HTTPException(404, "Acomodação não encontrada")
-    overlapping = await db.bookings.count_documents({
-        "lodging_id": lid, "status": {"$in": ["paid", "pending"]},
-        "check_in": {"$lt": check_out}, "check_out": {"$gt": check_in}})
+    overlapping = await db.bookings.count_documents(_overlap_filter(lid, check_in, check_out))
     return {"available": overlapping < lodg.get("quantity", 1),
             "units_total": lodg.get("quantity", 1), "units_booked": overlapping}
 
@@ -745,7 +774,23 @@ async def delete_gallery(gid: str, user=Depends(require_admin)):
 # Payments — Stripe checkout (BRL, DIY tax)
 # ---------------------------------------------------------------------------
 async def _create_checkout(line_items, metadata, amount, origin_url, discount=0.0):
+    if 0 < amount < STRIPE_MIN_BRL:
+        raise HTTPException(400, "Valor mínimo para pagamento online é R$ 0,50")
+    if amount <= 0:
+        sid = new_id("free")
+        session = SimpleNamespace(id=sid, url=f"{origin_url}/pagamento/sucesso?session_id={sid}")
+    else:
+        session = _stripe_session(line_items, metadata, origin_url, discount)
+    await db.payment_transactions.insert_one({
+        "session_id": session.id, "amount": amount, "currency": "brl",
+        "metadata": metadata, "status": "initiated", "payment_status": "pending",
+        "created_at": now_utc().isoformat(), "updated_at": now_utc().isoformat()})
+    return session
+
+
+def _stripe_session(line_items, metadata, origin_url, discount):
     kwargs = dict(
+        expires_at=int((now_utc() + timedelta(minutes=PENDING_HOLD_MINUTES)).timestamp()),
         line_items=line_items,
         mode="payment",
         success_url=f"{origin_url}/pagamento/sucesso?session_id={{CHECKOUT_SESSION_ID}}",
@@ -755,12 +800,7 @@ async def _create_checkout(line_items, metadata, amount, origin_url, discount=0.
     if discount and discount > 0:
         coupon = stripe.Coupon.create(amount_off=int(round(discount * 100)), currency="brl", duration="once")
         kwargs["discounts"] = [{"coupon": coupon.id}]
-    session = stripe.checkout.Session.create(**kwargs)
-    await db.payment_transactions.insert_one({
-        "session_id": session.id, "amount": amount, "currency": "brl",
-        "metadata": metadata, "status": "initiated", "payment_status": "pending",
-        "created_at": now_utc().isoformat(), "updated_at": now_utc().isoformat()})
-    return session
+    return stripe.checkout.Session.create(**kwargs)
 
 
 @api.post("/checkout/wristband")
@@ -768,6 +808,8 @@ async def checkout_wristband(inp: WristbandCheckoutInput, request: Request):
     user = await get_current_user(request)
     if inp.adults + inp.children <= 0:
         raise HTTPException(400, "Selecione ao menos uma pulseira")
+    if inp.date < park_today():
+        raise HTTPException(400, "Não é possível comprar para uma data passada")
     info = await _day_info(inp.date)
     if not info["is_open"]:
         raise HTTPException(400, "O parque não está aberto na data selecionada")
@@ -802,6 +844,8 @@ async def checkout_wristband(inp: WristbandCheckoutInput, request: Request):
         "total": total, "status": "pending", "session_id": session.id,
         "ticket_code": new_id("TKT").upper(), "checked_in": False,
         "created_at": now_utc().isoformat()})
+    if total <= 0:
+        await _mark_paid(session.id)
     return {"checkout_url": session.url, "session_id": session.id}
 
 
@@ -816,9 +860,14 @@ async def checkout_lodging(inp: LodgingCheckoutInput, request: Request):
     nights = (co - ci).days
     if nights <= 0:
         raise HTTPException(400, "Datas inválidas")
-    avail = await db.bookings.count_documents({
-        "lodging_id": inp.lodging_id, "status": {"$in": ["paid", "pending"]},
-        "check_in": {"$lt": inp.check_out}, "check_out": {"$gt": inp.check_in}})
+    if inp.check_in < park_today():
+        raise HTTPException(400, "Não é possível reservar para uma data passada")
+    async with _lodging_lock:
+        return await _book_lodging(inp, user, lodg, nights)
+
+
+async def _book_lodging(inp, user, lodg, nights):
+    avail = await db.bookings.count_documents(_overlap_filter(inp.lodging_id, inp.check_in, inp.check_out))
     if avail >= lodg.get("quantity", 1):
         raise HTTPException(400, "Sem disponibilidade para as datas selecionadas")
     subtotal = lodg["price_per_night"] * nights
@@ -839,6 +888,8 @@ async def checkout_lodging(inp: LodgingCheckoutInput, request: Request):
         "guests": inp.guests, "subtotal": subtotal, "discount": discount,
         "coupon_code": coupon["code"] if coupon else None, "total": total, "status": "pending",
         "session_id": session.id, "created_at": now_utc().isoformat()})
+    if total <= 0:
+        await _mark_paid(session.id)
     return {"checkout_url": session.url, "session_id": session.id}
 
 
@@ -846,9 +897,11 @@ async def _mark_paid(session_id: str):
     tx = await db.payment_transactions.find_one({"session_id": session_id})
     if not tx or tx.get("payment_status") == "paid":
         return
-    await db.payment_transactions.update_one(
+    res = await db.payment_transactions.update_one(
         {"session_id": session_id, "payment_status": {"$ne": "paid"}},
         {"$set": {"status": "completed", "payment_status": "paid", "updated_at": now_utc().isoformat()}})
+    if res.modified_count == 0:
+        return
     await db.wristband_orders.update_one({"session_id": session_id}, {"$set": {"status": "paid"}})
     await db.bookings.update_one({"session_id": session_id}, {"$set": {"status": "paid"}})
     code = (tx.get("metadata") or {}).get("coupon")
@@ -938,6 +991,7 @@ async def set_role(uid: str, inp: RoleInput, user=Depends(require_admin)):
 
 @api.post("/admin/validate-ticket")
 async def validate_ticket(request: Request, user=Depends(require_staff)):
+    require_json(request)
     body = await request.json()
     code = (body.get("ticket_code") or "").strip().upper()
     if not code:
