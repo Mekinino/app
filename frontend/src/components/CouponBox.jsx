@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Tag, Check, X, Loader2 } from "lucide-react";
 import api, { formatApiError } from "@/lib/api";
 import { BRL } from "@/lib/format";
@@ -19,6 +19,15 @@ export default function CouponBox({ appliesTo, subtotal, applied, onApply }) {
   };
 
   const clear = () => { setCode(""); setError(""); onApply({ code: null, discount: 0 }); };
+
+  const appliedCode = applied?.code;
+  useEffect(() => {
+    if (!appliedCode) { return; }
+    api.post("/coupons/validate", { code: appliedCode, applies_to: appliesTo, subtotal })
+      .then(({ data }) => onApply({ code: data.code, discount: data.discount }))
+      .catch((e) => { setError(formatApiError(e.response?.data?.detail)); onApply({ code: null, discount: 0 }); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtotal]);
 
   if (applied?.code) {
     return (

@@ -21,6 +21,7 @@ export default function DayUse() {
   const [children, setChildren] = useState(0);
   const [loading, setLoading] = useState(false);
   const [coupon, setCoupon] = useState({ code: null, discount: 0 });
+  const [selectedHoliday, setSelectedHoliday] = useState(false);
 
   const loadMeta = useCallback(() => {
     const y = month.getFullYear(), m = month.getMonth();
@@ -37,9 +38,10 @@ export default function DayUse() {
   const onSelect = (ds, info) => {
     if (!info?.is_open) { toast.error("O parque está fechado nesta data."); return; }
     setSelected(ds);
+    setSelectedHoliday(!!info.is_holiday);
   };
 
-  const weekendPrice = selected && (isWeekend(selected) || meta[selected]?.is_holiday);
+  const weekendPrice = selected && (isWeekend(selected) || selectedHoliday);
   const adultPrice = weekendPrice ? s.price_weekend : s.price_weekday;
   const subtotal = (adultPrice || 0) * adults + (s.price_child || 0) * children;
   const discount = Math.min(coupon.discount || 0, subtotal);

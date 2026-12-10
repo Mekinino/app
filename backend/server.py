@@ -789,6 +789,14 @@ async def _create_checkout(line_items, metadata, amount, origin_url, discount=0.
 
 
 def _stripe_session(line_items, metadata, origin_url, discount):
+    try:
+        return _stripe_session_create(line_items, metadata, origin_url, discount)
+    except stripe.error.StripeError as e:
+        logger.error(f"Stripe checkout failed: {e}")
+        raise HTTPException(502, "O pagamento online está indisponível no momento. Tente novamente em alguns minutos.")
+
+
+def _stripe_session_create(line_items, metadata, origin_url, discount):
     kwargs = dict(
         expires_at=int((now_utc() + timedelta(minutes=PENDING_HOLD_MINUTES)).timestamp()),
         line_items=line_items,
@@ -927,7 +935,7 @@ async def payment_status(session_id: str):
     if tx.get("payment_status") != "paid":
         try:
             s = stripe.checkout.Session.retrieve(session_id)
-            if s.payment_status == "paid" or s.status == "complete":
+            if s.payment_status == "paid":
                 await _mark_paid(session_id)
                 tx = await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
         except stripe.error.StripeError:
@@ -945,7 +953,8 @@ async def stripe_webhook(request: Request):
     except Exception:
         raise HTTPException(400, "Assinatura inválida")
     obj = event["data"]["object"]
-    if event["type"] in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+    if event["type"] == "checkout.session.async_payment_succeeded" or (
+            event["type"] == "checkout.session.completed" and obj.get("payment_status") == "paid"):
         await _mark_paid(obj["id"])
     return {"status": "ok"}
 
